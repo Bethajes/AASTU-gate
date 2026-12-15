@@ -1,6 +1,21 @@
 import nodemailer from 'nodemailer'
+import { Resend } from 'resend'
 
 let transporterCache = null
+
+function getEmailProvider() {
+  if (process.env.RESEND_API_KEY) {
+    return 'resend'
+  }
+
+  if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+    return 'smtp'
+  }
+
+  throw new Error(
+    'Configure RESEND_API_KEY and EMAIL_FROM, or configure SMTP_USER and SMTP_PASS for email delivery'
+  )
+}
 
 function getSmtpConfig() {
   const host = process.env.SMTP_HOST || 'smtp.gmail.com'
@@ -43,19 +58,41 @@ function formatFromAddress() {
   return `"AASTU ICT Security" <${process.env.SMTP_USER}>`
 }
 
-/**
- * Sends a verification/reset code email via SMTP (nodemailer).
- * Set SMTP_USER and SMTP_PASS in .env (use a Gmail App Password).
- */
-/**
- * Sends an OTP activation email via SMTP (nodemailer).
- * Used during the student account activation flow.
- */
-export async function sendOtpEmail(to, code) {
-  const transporter = await getTransporter()
+async function sendEmail({ to, subject, text, html }) {
+  if (getEmailProvider() === 'resend') {
+    const from = process.env.EMAIL_FROM
+    if (!from) {
+      throw new Error('EMAIL_FROM must be configured when using Resend')
+    }
 
+    const { error } = await new Resend(process.env.RESEND_API_KEY).emails.send({
+      from,
+      to,
+      subject,
+      text,
+      html,
+    })
+    if (error) {
+      throw new Error(`Resend email delivery failed: ${error.message}`)
+    }
+    return
+  }
+
+  const transporter = await getTransporter()
   await transporter.sendMail({
     from: formatFromAddress(),
+    to,
+    subject,
+    text,
+    html,
+  })
+}
+
+/**
+ * Sends an email via Resend when configured, otherwise uses SMTP.
+ */
+export async function sendOtpEmail(to, code) {
+  await sendEmail({
     to,
     subject: 'Activate your AASTU account',
     text: `Your activation code is: ${code}\n\nThis code expires in 5 minutes.`,
@@ -71,10 +108,7 @@ export async function sendOtpEmail(to, code) {
 }
 
 export async function sendVerificationEmail(to, code) {
-  const transporter = await getTransporter()
-
-  await transporter.sendMail({
-    from: formatFromAddress(),
+  await sendEmail({
     to,
     subject: 'Your AASTU password reset code',
     text: `Your password reset code is: ${code}\n\nThis code expires in 15 minutes.`,

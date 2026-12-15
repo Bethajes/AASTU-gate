@@ -37,11 +37,10 @@ services:
       # Comma-separated list of allowed frontend origins.
       - key: FRONTEND_URL
         sync: false
-      - key: SMTP_HOST
-        value: smtp.gmail.com
-      - key: SMTP_PORT
-        value: "587"
-      - key: SMTP_USER
+      # Use Resend over HTTPS on Render free. Verify this sender/domain in Resend.
+      - key: RESEND_API_KEY
         sync: false
-      - key: SMTP_PASS
+      - key: EMAIL_FROM
         sync: false
+      # For SMTP fallback, set SMTP_USER and SMTP_PASS in the Render dashboard
+      # and remove RESEND_API_KEY. SMTP_HOST and SMTP_PORT default to Gmail/587.
