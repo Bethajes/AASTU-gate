@@ -18,7 +18,7 @@ const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]'])
 // backend, even though VITE_API_URL points at the deployed one.
 const resolveSocketOrigin = () => {
   if (LOCAL_HOSTNAMES.has(window.location.hostname)) return 'http://localhost:5001'
-  const configured = import.meta.env.VITE_API_URL || 'https://aastu-gate-backend.onrender.com/api'
+  const configured = import.meta.env.VITE_API_URL || 'https://aastu-gate-backend-i3nw.onrender.com/api'
   return new URL(configured, window.location.origin).origin
 }
 
