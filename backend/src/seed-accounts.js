@@ -5,6 +5,9 @@
  * always updates the password hash and role for the default accounts, so the
  * documented credentials are guaranteed to work.
  *
+ * Set ADMIN_PASSWORD and GUARD_PASSWORD on any public server; the fallbacks are
+ * for local development only.
+ *
  * Run: npm run seed
  */
 
@@ -17,14 +20,14 @@ const accounts = [
     name: 'System Admin',
     username: 'admin',
     email: 'admin@aastu.edu',
-    password: 'Admin@1234',
+    password: process.env.ADMIN_PASSWORD || 'Admin@1234',
     role: 'ADMIN',
   },
   {
     name: 'Gate Guard',
     username: 'guard',
     email: 'guard@aastu.edu',
-    password: 'Guard@1234',
+    password: process.env.GUARD_PASSWORD || 'Guard@1234',
     role: 'GUARD',
   },
 ]
@@ -59,14 +62,14 @@ async function seedAccount(account) {
        WHERE "id" = $6`,
       [account.name, account.username, account.email, hashed, account.role, existing.id]
     )
-    console.log(`♻️  Reset ${account.role}: ${account.username} / ${account.password}`)
+    console.log(`♻️  Reset ${account.role}: ${account.username}`)
   } else {
     await pool.query(
       `INSERT INTO "User" ("id", "name", "username", "email", "password", "role", "isVerified", "studentId")
        VALUES ($1, $2, $3, $4, $5, $6::"Role", true, NULL)`,
       [crypto.randomUUID(), account.name, account.username, account.email, hashed, account.role]
     )
-    console.log(`✅ Created ${account.role}: ${account.username} / ${account.password}`)
+    console.log(`✅ Created ${account.role}: ${account.username}`)
   }
 
   // Confirm the stored hash really matches the documented password.
@@ -86,11 +89,6 @@ async function seed() {
   try {
     for (const account of accounts) {
       await seedAccount(account)
-    }
-
-    console.log('\nDefault login credentials:')
-    for (const account of accounts) {
-      console.log(`  ${account.role.padEnd(5)}  ${account.username} / ${account.password}  (${account.email})`)
     }
   } finally {
     await pool.end()
