@@ -1,6 +1,7 @@
 import pool from '../lib/db.js'
 import crypto from 'crypto'
 import { emitNotificationDelivered } from '../lib/websocket.js'
+import { findStudentById } from '../lib/students.js'
 
 // ---------------------------------------------------------------------------
 // Existing handlers (preserved for backward compatibility)
@@ -171,8 +172,10 @@ export const lookupLaptop = async (req, res) => {
       )
     } else {
       result = await pool.query(
-        `${LAPTOP_LOOKUP_SELECT} WHERE owner."studentId" = $1`,
-        [studentId]
+        `${LAPTOP_LOOKUP_SELECT}
+         WHERE LOWER(REPLACE(owner."studentId", '/', '')) = LOWER(REPLACE($1, '/', ''))
+         ORDER BY l."registeredAt" DESC`,
+        [String(studentId).trim()]
       )
     }
 
@@ -180,9 +183,58 @@ export const lookupLaptop = async (req, res) => {
       return res.status(404).json({ message: 'No laptop found' })
     }
 
-    res.json({ ...result.rows[0], type: 'laptop' })
+    const [laptop, ...others] = result.rows
+    res.json({
+      ...laptop,
+      type: 'laptop',
+      // A student can own several laptops: let the guard pick the right one.
+      ...(others.length ? { laptops: result.rows } : {}),
+    })
   } catch (err) {
     console.error('LOOKUP ERROR:', err)
+    res.status(500).json({ message: 'Server error', error: err.message })
+  }
+}
+
+/**
+ * GET /api/gate/student?studentId=
+ * Student record for the guard registration form, so the guard only needs the
+ * ID number. The ID is a query parameter because it contains a slash.
+ */
+export const lookupStudent = async (req, res) => {
+  const studentId = String(req.query.studentId ?? '').trim()
+  if (!studentId) {
+    return res.status(400).json({ message: 'Enter a student ID' })
+  }
+
+  try {
+    const student = await findStudentById(studentId)
+    if (!student) {
+      return res.status(404).json({ message: 'No student found with this ID. Check the ID card and try again.' })
+    }
+
+    const laptops = await pool.query(
+      `SELECT l."id", l."brand", l."model", l."serialNumber" as serial_number,
+              l."verificationStatus" as verification_status
+       FROM "Laptop" l
+       JOIN "User" u ON l."ownerId" = u."id"
+       WHERE u."studentId" = $1
+       ORDER BY l."registeredAt" DESC`,
+      [student.id]
+    )
+
+    res.json({
+      student: {
+        student_id: student.id,
+        full_name: student.name,
+        department: student.department,
+        photo: student.photo,
+        is_activated: student.isActivated,
+      },
+      laptops: laptops.rows,
+    })
+  } catch (err) {
+    console.error('STUDENT LOOKUP ERROR:', err)
     res.status(500).json({ message: 'Server error', error: err.message })
   }
 }
@@ -238,7 +290,7 @@ export const blockLaptop = async (req, res) => {
 
   try {
     const laptopResult = await pool.query(
-      `SELECT l.id, l."serialNumber", l.brand, l.model,
+      `SELECT l.id, l."serialNumber" as serial_number, l.brand, l.model,
               owner."name" as owner_name, owner."studentId" as student_id,
               guard."name" as guard_name
        FROM "Laptop" l

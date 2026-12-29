@@ -3,7 +3,7 @@ import fs from 'fs'
 import multer from 'multer'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import { createStudent, listStudents, getStudent, updateStudent, deleteStudent, uploadStudentPhotos, uploadSinglePhoto, uploadOwnPhoto } from '../controllers/student.controller.js'
+import { createStudent, listStudents, getStudent, updateStudent, deleteStudent, uploadStudentPhotos, uploadSinglePhoto } from '../controllers/student.controller.js'
 import { protect, allowRoles } from '../middleware/auth.middleware.js'
 import { studentPhotoUpload } from '../middleware/studentPhotoUpload.js'
 
@@ -33,7 +33,6 @@ const zipUpload = multer({
 })
 
 router.post('/',            protect, allowRoles('ADMIN'), createStudent)
-router.post('/me/photo',    protect, allowRoles('STUDENT'), studentPhotoUpload.single('photo'), uploadOwnPhoto)
 router.post('/upload-photo', protect, allowRoles('ADMIN'), studentPhotoUpload.single('photo'), uploadSinglePhoto)
 router.post('/photos',      protect, allowRoles('ADMIN'), zipUpload.single('photos'), uploadStudentPhotos)
 router.get('/',             protect, allowRoles('ADMIN'), listStudents)

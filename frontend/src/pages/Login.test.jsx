@@ -50,8 +50,7 @@ describe('Login page structure', () => {
   it('renders the institutional header, hero and login card', () => {
     renderLogin()
 
-    expect(screen.getByText('AASTU Campus Asset & Security Registry')).toBeInTheDocument()
-    expect(screen.getByText('Laptop Gate Pass System')).toBeInTheDocument()
+    expect(screen.getByText('AASTU Gate Pass')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /campus laptop gate pass system/i })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument()
     expect(screen.getByText(/sign in to access your campus security portal/i)).toBeInTheDocument()
@@ -68,7 +67,7 @@ describe('Login page structure', () => {
 
   it('keeps the official university logo in the header', () => {
     const { container } = renderLogin()
-    expect(container.querySelector('.login-header__logo')).toBeTruthy()
+    expect(container.querySelector('.pub-header__logo')).toBeTruthy()
   })
 
   it('lists the four student onboarding steps', () => {

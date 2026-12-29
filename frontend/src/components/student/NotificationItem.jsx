@@ -1,40 +1,27 @@
-import { Bell, Laptop, ShieldAlert, CheckCircle2 } from 'lucide-react'
+import { Bell, CheckCircle2, ShieldAlert } from 'lucide-react'
+
+const ALERT_TYPES = new Set(['SECURITY', 'LAPTOP_BLOCKED', 'LAPTOP_LOST', 'LAPTOP_STOLEN'])
+const GOOD_TYPES = new Set(['SUCCESS', 'LAPTOP_FOUND'])
 
 export default function NotificationItem({ notification }) {
-  const getIcon = (type) => {
-    switch (type) {
-      case 'SECURITY':
-      case 'LAPTOP_BLOCKED':
-      case 'LAPTOP_LOST':
-      case 'LAPTOP_STOLEN':
-        return { icon: ShieldAlert, color: 'text-rose-500', bg: 'bg-rose-50' }
-      case 'LAPTOP':
-      case 'LAPTOP_FOUND':
-        return { icon: Laptop, color: 'text-amber-500', bg: 'bg-amber-50' }
-      case 'SUCCESS':
-        return { icon: CheckCircle2, color: 'text-emerald-500', bg: 'bg-emerald-50' }
-      default:
-        return { icon: Bell, color: 'text-gray-500', bg: 'bg-gray-50' }
-    }
-  }
-
-  const config = getIcon(notification.type)
-  const Icon = config.icon
+  const look = ALERT_TYPES.has(notification.type)
+    ? { Icon: ShieldAlert, className: 'bg-rose-50 text-rose-700' }
+    : GOOD_TYPES.has(notification.type)
+      ? { Icon: CheckCircle2, className: 'bg-emerald-50 text-emerald-700' }
+      : { Icon: Bell, className: 'bg-slate-100 text-slate-700' }
 
   return (
-    <div className="flex items-start gap-4 p-4 rounded-2xl hover:bg-gray-50 transition-colors group">
-      <div className={`p-3 rounded-xl ${config.bg} ${config.color} transition-transform group-hover:scale-110`}>
-        <Icon size={18} />
-      </div>
-      <div className="flex-1">
-        <div className="flex items-center justify-between mb-0.5">
-          <h4 className="text-sm font-bold text-gray-800">{notification.title}</h4>
-          <span className="text-[10px] font-medium text-gray-400">{notification.time}</span>
-        </div>
-        <p className="text-xs text-gray-500 leading-relaxed">{notification.message}</p>
+    <div className="flex items-start gap-3 px-4 sm:px-5 py-3.5">
+      <span className={`w-10 h-10 rounded-xl grid place-items-center shrink-0 ${look.className}`}>
+        <look.Icon size={19} aria-hidden="true" />
+      </span>
+      <div className="flex-1 min-w-0">
+        <p className={`text-slate-800 ${notification.unread ? 'font-bold' : 'font-semibold'}`}>{notification.title}</p>
+        <p className="text-sm text-slate-600 leading-relaxed break-words">{notification.message}</p>
+        <p className="text-sm text-slate-500 mt-0.5">{notification.time}</p>
       </div>
       {notification.unread && (
-        <div className="w-2 h-2 bg-aastu-blue rounded-full mt-2"></div>
+        <span className="w-2.5 h-2.5 mt-1.5 rounded-full bg-aastu-blue shrink-0" role="img" aria-label="Unread" />
       )}
     </div>
   )

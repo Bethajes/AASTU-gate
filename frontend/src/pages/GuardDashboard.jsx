@@ -4,9 +4,13 @@ import AASTUHeader from '../components/AASTUHeader'
 import AASTUFooter from '../components/AASTUFooter'
 import { useSocket } from '../context/SocketContext'
 import { buildPhotoUrl } from '../utils/photoUrl'
-import API from '../api/axios'
+import SafeImage from '../components/ui/SafeImage'
+import PhotoPicker from '../components/ui/PhotoPicker'
+import { formatGateCode } from '../utils/laptopStatus'
 import {
   lookupLaptop,
+  lookupStudent,
+  registerStudentLaptop,
   verifyLaptop,
   logEntry,
   logExit,
@@ -35,7 +39,7 @@ const C = {
   borderStrong: '#C9D5E8',
   text: '#12203D',
   textSoft: '#42516E',
-  muted: '#72809A',
+  muted: '#5A6883',
   green: '#137A4B',
   greenSoft: '#E7F5EE',
   greenBorder: '#B9E1CD',
@@ -46,8 +50,8 @@ const C = {
   amberSoft: '#FFF4D6',
   amberBorder: '#F0D48A',
   blueSoft: '#E8EFFF',
-  mono: "'IBM Plex Mono', 'SFMono-Regular', Consolas, monospace",
-  font: "'IBM Plex Sans', 'Inter', system-ui, sans-serif",
+  mono: "ui-monospace, 'SFMono-Regular', Consolas, monospace",
+  font: "'Inter', system-ui, sans-serif",
 }
 
 const shadow = {
@@ -210,7 +214,7 @@ function StatusChip({ tone = 'neutral', children }) {
         border: `1px solid ${palette.border}`,
         backgroundColor: palette.bg,
         color: palette.color,
-        fontSize: 11.5,
+        fontSize: 14,
         fontWeight: 700,
         lineHeight: 1.3,
         whiteSpace: 'nowrap',
@@ -237,7 +241,7 @@ function Alert({ tone = 'info', title, children }) {
         border: `1px solid ${palette.border}`,
         backgroundColor: palette.bg,
         color: palette.color,
-        fontSize: 13,
+        fontSize: 14,
         lineHeight: 1.5,
       }}
     >
@@ -411,7 +415,7 @@ function QRScanner({ onDetected, onClose }) {
         </div>
       </div>
       <div style={styles.scannerFooter}>
-        <span style={{ fontSize: 12, color: C.muted }}>Codes are read on this device.</span>
+        <span style={{ fontSize: 14, color: C.muted }}>Codes are read on this device.</span>
         <button type="button" className="guard-btn guard-btn-outline guard-btn-sm" onClick={onClose}>
           <Icon name="close" size={15} />
           Stop scanner
@@ -419,6 +423,15 @@ function QRScanner({ onDetected, onClose }) {
       </div>
     </div>
   )
+}
+
+/** Brings a new result into view; on a phone it often appears below or above the screen. */
+function Reveal({ children }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+  }, [])
+  return <div ref={ref} className="guard-reveal">{children}</div>
 }
 
 // ─── Guest registration ──────────────────────────────────────────────────────
@@ -487,7 +500,7 @@ function GuestRegistrationForm({ onSuccess }) {
       )}
 
       {issuedPass && (
-        <div style={styles.issuedPanel} className="guard-issued">
+        <Reveal key={issuedPass.guestCode}><div style={styles.issuedPanel} className="guard-issued">
           <div style={styles.issuedIcon}>
             <Icon name="check" size={20} strokeWidth={2.2} />
           </div>
@@ -502,7 +515,7 @@ function GuestRegistrationForm({ onSuccess }) {
             <Icon name="copy" size={15} />
             {copied ? 'Copied' : 'Copy code'}
           </button>
-        </div>
+        </div></Reveal>
       )}
 
       <form onSubmit={handleSubmit} noValidate>
@@ -566,9 +579,8 @@ function GuestCard({ guest, onRefresh }) {
 
   return (
     <section style={styles.card} className="guard-card guard-fade">
-      <header style={styles.cardHeader}>
+      <header style={styles.cardHeader} className="guard-card-header">
         <div>
-          <div style={styles.cardEyebrow}>Visitor record</div>
           <h2 style={styles.cardTitle}>Guest details</h2>
           <p style={styles.cardSubtitle}>Temporary campus access issued to a visitor and their device.</p>
         </div>
@@ -606,7 +618,7 @@ function GuestCard({ guest, onRefresh }) {
           <p style={styles.actionHint}>
             Entry and exit events are recorded against your officer account.
           </p>
-          <div style={styles.actions}>
+          <div style={styles.actions} className="guard-actions">
             <button
               type="button"
               className="guard-btn guard-btn-primary"
@@ -639,39 +651,60 @@ function GuestCard({ guest, onRefresh }) {
 // ─── Guard laptop registration ───────────────────────────────────────────────
 
 const LAPTOP_FIELDS = [
-  { name: 'name', label: 'Owner name', placeholder: 'e.g. John Doe', autoComplete: 'name' },
-  { name: 'phone', label: 'Phone number', placeholder: 'e.g. 0912 345 678', autoComplete: 'tel' },
-  { name: 'studentId', label: 'Student ID', placeholder: 'e.g. ETS0123/14' },
-  { name: 'serialNumber', label: 'Serial number', placeholder: 'e.g. SN123456' },
-  { name: 'brand', label: 'Brand', placeholder: 'e.g. Dell' },
-  { name: 'model', label: 'Model', placeholder: 'e.g. XPS 15' },
+  { name: 'brand', label: 'Brand', placeholder: 'e.g. Dell', message: 'Enter the brand.' },
+  { name: 'model', label: 'Model', placeholder: 'e.g. XPS 15', message: 'Enter the model.' },
+  {
+    name: 'serialNumber',
+    label: 'Serial number',
+    placeholder: 'e.g. 5CD1234ABC',
+    message: 'Enter the serial number.',
+    span: true,
+  },
 ]
 
-const EMPTY_LAPTOP = {
-  name: '',
-  phone: '',
-  studentId: '',
-  serialNumber: '',
-  brand: '',
-  model: '',
-}
+const EMPTY_LAPTOP = { brand: '', model: '', serialNumber: '' }
 
+/** The guard enters a student ID; everything else about the owner comes from the database. */
 function GuardRegisterLaptopForm() {
+  const [studentId, setStudentId] = useState('')
+  const [owner, setOwner] = useState(null)
+  const [finding, setFinding] = useState(false)
+  const [findError, setFindError] = useState('')
   const [form, setForm] = useState(EMPTY_LAPTOP)
+  const [photo, setPhoto] = useState(null)
   const [errors, setErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
   const [apiError, setApiError] = useState('')
-  const [success, setSuccess] = useState(null)
+  const [registered, setRegistered] = useState(null)
 
-  const validate = () => {
-    const next = {}
-    if (!form.name.trim()) next.name = 'Owner name is required.'
-    if (!form.phone.trim()) next.phone = 'Phone number is required.'
-    if (!form.studentId.trim()) next.studentId = 'Student ID is required.'
-    if (!form.serialNumber.trim()) next.serialNumber = 'Serial number is required.'
-    if (!form.brand.trim()) next.brand = 'Brand is required.'
-    if (!form.model.trim()) next.model = 'Model is required.'
-    return next
+  const reset = () => {
+    setStudentId('')
+    setOwner(null)
+    setFindError('')
+    setForm(EMPTY_LAPTOP)
+    setPhoto(null)
+    setErrors({})
+    setApiError('')
+    setRegistered(null)
+  }
+
+  const handleFind = async (e) => {
+    e.preventDefault()
+    const value = studentId.trim()
+    if (!value) {
+      setFindError('Enter the student ID.')
+      return
+    }
+    setFinding(true)
+    setFindError('')
+    try {
+      const response = await lookupStudent(value)
+      setOwner(response.data)
+    } catch (err) {
+      setFindError(err.response?.data?.message || 'The student could not be looked up. Try again.')
+    } finally {
+      setFinding(false)
+    }
   }
 
   const handleChange = (e) => {
@@ -683,30 +716,24 @@ function GuardRegisterLaptopForm() {
   const handleSubmit = async (e) => {
     e.preventDefault()
     setApiError('')
-    setSuccess(null)
-    const nextErrors = validate()
+    const nextErrors = {}
+    LAPTOP_FIELDS.forEach(({ name, message }) => {
+      if (!form[name].trim()) nextErrors[name] = message
+    })
     if (Object.keys(nextErrors).length) {
       setErrors(nextErrors)
       return
     }
     setSubmitting(true)
     try {
-      const body = new FormData()
-      body.append('name', form.name.trim())
-      body.append('phone', form.phone.trim())
-      body.append('studentId', form.studentId.trim())
-      body.append('serialNumber', form.serialNumber.trim())
-      body.append('brand', form.brand.trim())
-      body.append('model', form.model.trim())
-      const token = localStorage.getItem('token')
-      const response = await API.post('/laptops/guard-register', body, {
-        headers: {
-          Authorization: token ? `Bearer ${token}` : undefined,
-          'Content-Type': undefined,
-        },
+      const response = await registerStudentLaptop({
+        studentId: owner.student.student_id,
+        brand: form.brand.trim(),
+        model: form.model.trim(),
+        serialNumber: form.serialNumber.trim(),
+        photo,
       })
-      setSuccess(response.data)
-      setForm(EMPTY_LAPTOP)
+      setRegistered(response.data)
     } catch (err) {
       setApiError(err.response?.data?.message || 'Laptop registration failed. Try again.')
     } finally {
@@ -714,59 +741,130 @@ function GuardRegisterLaptopForm() {
     }
   }
 
-  return (
-    <div>
-      {apiError && (
-        <div style={{ marginBottom: 18 }}>
-          <Alert tone="danger" title="Registration failed">{apiError}</Alert>
-        </div>
-      )}
-
-      {success && (
+  if (registered) {
+    return (
+      <Reveal>
         <div style={styles.issuedPanel} className="guard-issued">
           <div style={styles.issuedIcon}>
             <Icon name="check" size={20} strokeWidth={2.2} />
           </div>
           <div style={{ flex: '1 1 240px', minWidth: 0 }}>
-            <div style={styles.issuedTitle}>Laptop registered</div>
+            <div style={styles.issuedTitle}>Laptop registered to {owner.student.full_name}</div>
             <p style={styles.issuedCopy}>
-              {success.laptop?.brand} {success.laptop?.model} · Serial {success.laptop?.serial_number}
-              <br />
-              The device is pending verification by a guard before its first campus entry.
+              {registered.laptop?.brand} {registered.laptop?.model}, serial {registered.laptop?.serial_number}.
+              Look it up and verify it before its first entry.
             </p>
           </div>
-          <div style={{ textAlign: 'center' }}>
+          <div>
             <div style={styles.issuedCodeLabel}>Gate code</div>
-            <div style={styles.issuedCode}>{success.qrCodeNumber}</div>
+            <div style={styles.issuedCode}>{formatGateCode(registered.qrCodeNumber)}</div>
           </div>
         </div>
+        <button type="button" className="guard-btn guard-btn-primary" onClick={reset}>
+          Register another laptop
+        </button>
+      </Reveal>
+    )
+  }
+
+  if (!owner) {
+    return (
+      <form onSubmit={handleFind} noValidate>
+        <FormField
+          id="laptop-studentId"
+          label="Student ID"
+          error={findError}
+          hint="The name, department and photo come from the student record."
+        >
+          <div style={styles.searchRow}>
+            <input
+              id="laptop-studentId"
+              className="guard-input"
+              style={{ ...styles.input, flex: '1 1 220px', ...(findError ? { border: `1.5px solid ${C.red}` } : {}) }}
+              placeholder="e.g. ETS0123/14"
+              autoComplete="off"
+              autoCapitalize="characters"
+              value={studentId}
+              onChange={(e) => {
+                setStudentId(e.target.value)
+                setFindError('')
+              }}
+              aria-invalid={findError ? 'true' : undefined}
+            />
+            <button type="submit" className="guard-btn guard-btn-primary guard-search-button" disabled={finding}>
+              {finding ? <Spinner /> : <Icon name="user" size={16} />}
+              {finding ? 'Finding…' : 'Find student'}
+            </button>
+          </div>
+        </FormField>
+      </form>
+    )
+  }
+
+  const { student, laptops = [] } = owner
+
+  return (
+    <div>
+      <div style={styles.ownerCard}>
+        <SafeImage
+          src={buildPhotoUrl(student.photo)}
+          alt={student.full_name}
+          style={styles.ownerPhoto}
+          fallback={
+          <div style={{ ...styles.ownerPhoto, display: 'grid', placeItems: 'center', color: C.muted }}>
+            <Icon name="user" size={30} />
+          </div>
+          }
+        />
+        <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+          <div style={styles.ownerName}>{student.full_name}</div>
+          <div style={styles.ownerMeta}>{student.student_id}</div>
+          {student.department && <div style={styles.ownerMeta}>{student.department}</div>}
+          {!student.photo && <div style={{ ...styles.ownerMeta, color: C.amber }}>No photo on record. Check the ID card.</div>}
+        </div>
+        <button type="button" className="guard-btn guard-btn-outline" onClick={reset} disabled={submitting}>
+          Change student
+        </button>
+      </div>
+
+      {laptops.length > 0 && (
+        <p style={{ ...styles.formHint, marginBottom: 16 }}>
+          Already registered: {laptops.map((item) => `${item.brand} ${item.model} (${item.serial_number})`).join(', ')}
+        </p>
       )}
 
       <form onSubmit={handleSubmit} noValidate>
         <div className="guard-form-grid" style={styles.formGrid}>
-          {LAPTOP_FIELDS.map(({ name, label, placeholder, autoComplete }) => (
-            <FormField key={name} id={`laptop-${name}`} label={label} error={errors[name]}>
-              <input
-                id={`laptop-${name}`}
-                name={name}
-                className="guard-input"
-                style={{ ...styles.input, ...(errors[name] ? { borderColor: C.red } : {}) }}
-                placeholder={placeholder}
-                autoComplete={autoComplete}
-                value={form[name]}
-                onChange={handleChange}
-                aria-invalid={errors[name] ? 'true' : undefined}
-              />
-            </FormField>
+          {LAPTOP_FIELDS.map(({ name, label, placeholder, span }) => (
+            <div key={name} style={span ? { gridColumn: '1 / -1' } : undefined}>
+              <FormField id={`laptop-${name}`} label={label} error={errors[name]}>
+                <input
+                  id={`laptop-${name}`}
+                  name={name}
+                  className="guard-input"
+                  style={{ ...styles.input, ...(errors[name] ? { border: `1.5px solid ${C.red}` } : {}) }}
+                  placeholder={placeholder}
+                  autoComplete="off"
+                  value={form[name]}
+                  onChange={handleChange}
+                  aria-invalid={errors[name] ? 'true' : undefined}
+                />
+              </FormField>
+            </div>
           ))}
+          <div style={{ gridColumn: '1 / -1' }}>
+            <PhotoPicker label="Laptop photo" value={photo} onChange={setPhoto} disabled={submitting} />
+          </div>
         </div>
 
+        {apiError && (
+          <div style={{ marginTop: 18 }}>
+            <Alert tone="danger" title="Registration failed">{apiError}</Alert>
+          </div>
+        )}
+
         <div style={styles.formFooter}>
-          <p style={styles.formHint}>
-            Registration creates a student record if one does not already exist. The owner can activate their
-            account later.
-          </p>
-          <button type="submit" className="guard-btn guard-btn-primary" disabled={submitting}>
+          <button type="submit" className="guard-btn guard-btn-primary guard-submit" disabled={submitting}>
             {submitting ? <Spinner /> : <Icon name="laptop" size={16} />}
             {submitting ? 'Registering…' : 'Register laptop'}
           </button>
@@ -816,7 +914,7 @@ function BlockReasonModal({ laptop, onConfirm, onCancel }) {
           <textarea
             id="block-reason"
             className="guard-input"
-            style={{ ...styles.textarea, ...(error ? { borderColor: C.red } : {}) }}
+            style={{ ...styles.textarea, ...(error ? { border: `1.5px solid ${C.red}` } : {}) }}
             placeholder="e.g. Serial number does not match the registered device."
             value={reason}
             onChange={(e) => {
@@ -883,10 +981,8 @@ function ActionBadge({ action }) {
         borderRadius: 5,
         backgroundColor: palette.bg,
         color: palette.color,
-        fontSize: 10.5,
+        fontSize: 14,
         fontWeight: 700,
-        letterSpacing: '0.04em',
-        textTransform: 'uppercase',
         whiteSpace: 'nowrap',
       }}
     >
@@ -905,6 +1001,7 @@ export default function GuardDashboard() {
   const [searchType, setSearchType] = useState('code')
   const [record, setRecord] = useState(null)
   const [guestList, setGuestList] = useState([])
+  const [studentLaptops, setStudentLaptops] = useState([])
   const [lookupError, setLookupError] = useState('')
   const [searching, setSearching] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -995,7 +1092,7 @@ export default function GuardDashboard() {
     {
       id: 'scan',
       icon: 'search',
-      label: 'Lookup & verification',
+      label: 'Check laptop',
       copy: 'Find a gate code, student ID, serial number, or guest name.',
     },
     {
@@ -1008,7 +1105,7 @@ export default function GuardDashboard() {
       id: 'registerLaptop',
       icon: 'laptop',
       label: 'Register laptop',
-      copy: 'Add a device to the campus registry.',
+      copy: 'Add a laptop for a student.',
     },
   ]
 
@@ -1112,6 +1209,7 @@ export default function GuardDashboard() {
     setLookupError('')
     setRecord(null)
     setGuestList([])
+    setStudentLaptops([])
     setActionMsg('')
     setActionError('')
     try {
@@ -1130,6 +1228,8 @@ export default function GuardDashboard() {
         } else {
           setGuestList(response.data.results)
         }
+      } else if (response.data.laptops?.length > 1) {
+        setStudentLaptops(response.data.laptops)
       } else {
         setRecord(response.data)
       }
@@ -1137,6 +1237,18 @@ export default function GuardDashboard() {
       setLookupError(err.response?.data?.message || 'No record found.')
     } finally {
       setSearching(false)
+    }
+  }
+
+  // Fetch again so a laptop opened from the list always shows its current state.
+  const selectLaptop = async (laptop) => {
+    setLookupError('')
+    try {
+      const response = await lookupLaptop({ code: laptop.qr_code })
+      setRecord(response.data)
+    } catch (err) {
+      setRecord(null)
+      setLookupError(err.response?.data?.message || 'The laptop could not be opened.')
     }
   }
 
@@ -1148,6 +1260,9 @@ export default function GuardDashboard() {
     setLookupError('')
     setRecord(null)
     setGuestList([])
+    setStudentLaptops([])
+    setActionMsg('')
+    setActionError('')
     lookupLaptop({ code })
       .then((response) => setRecord(response.data))
       .catch((err) => setLookupError(err.response?.data?.message || 'No record found.'))
@@ -1168,6 +1283,9 @@ export default function GuardDashboard() {
           : { studentId: record.student_id }
       const response = await lookupLaptop(params)
       setRecord(response.data)
+      setStudentLaptops((current) =>
+        current.map((item) => (item.id === record.id ? { ...item, ...response.data } : item)),
+      )
       const label = type === 'verify' ? 'Laptop verified successfully.'
         : type === 'entry' ? 'Entry recorded successfully.'
           : type === 'exit' ? 'Exit recorded successfully.'
@@ -1262,7 +1380,6 @@ export default function GuardDashboard() {
   return (
     <div style={styles.shell} className="guard-shell">
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap');
 
         @keyframes guard-spin { to { transform: rotate(360deg); } }
         @keyframes guard-fade {
@@ -1270,6 +1387,7 @@ export default function GuardDashboard() {
           to { opacity: 1; transform: none; }
         }
 
+        .guard-reveal { scroll-margin-top: 76px; }
         .guard-shell * { box-sizing: border-box; }
         .guard-shell button { font-family: inherit; }
         .guard-shell input, .guard-shell textarea { font-family: inherit; }
@@ -1284,11 +1402,11 @@ export default function GuardDashboard() {
           align-items: center;
           justify-content: center;
           gap: 7px;
-          height: 44px;
-          padding: 0 16px;
+          height: 48px;
+          padding: 0 18px;
           border: 1px solid transparent;
           border-radius: 9px;
-          font-size: 13px;
+          font-size: 14px;
           font-weight: 700;
           line-height: 1;
           white-space: nowrap;
@@ -1310,7 +1428,7 @@ export default function GuardDashboard() {
         .guard-btn-outline:hover:not(:disabled) { border-color: ${C.navy}; background: ${C.navySoft}; }
         .guard-btn-danger { background: ${C.card}; border-color: ${C.redBorder}; color: ${C.red}; }
         .guard-btn-danger:hover:not(:disabled) { background: ${C.redSoft}; border-color: ${C.red}; }
-        .guard-btn-sm { height: 32px; padding: 0 10px; border-radius: 7px; font-size: 11.5px; gap: 5px; }
+        .guard-btn-sm { height: 40px; padding: 0 13px; border-radius: 8px; font-size: 13px; gap: 5px; }
         .guard-btn:hover:not(:disabled) { transform: translateY(-1px); }
         .guard-btn:active:not(:disabled) { transform: translateY(0); }
         .guard-btn:disabled { opacity: .48; cursor: not-allowed; transform: none; box-shadow: none; }
@@ -1329,7 +1447,7 @@ export default function GuardDashboard() {
           outline: none;
         }
 
-        .guard-filter { transition: background-color .16s ease, border-color .16s ease, color .16s ease; }
+        .guard-filter { background: ${C.card}; border-color: ${C.border}; color: ${C.textSoft}; transition: background-color .16s ease, border-color .16s ease, color .16s ease; }
         .guard-filter:hover { border-color: ${C.navy}; color: ${C.navy}; }
         .guard-filter.is-active { background: ${C.navy}; border-color: ${C.navy}; color: #fff; }
         .guard-filter.is-active:hover { color: #fff; }
@@ -1345,43 +1463,65 @@ export default function GuardDashboard() {
 
         @media (max-width: 1120px) {
           .guard-layout { grid-template-columns: minmax(0, 1fr) !important; }
-          .guard-sidebar { position: static !important; }
-          .guard-nav { flex-direction: row !important; overflow-x: auto; padding-bottom: 2px; }
-          .guard-nav-item { width: auto !important; flex: 0 0 auto; min-width: 220px; }
+          .guard-sidebar { position: static !important; padding: 6px !important; }
+          .guard-nav { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+          .guard-nav-item { align-items: center !important; }
           .guard-side-note { display: none !important; }
         }
 
         @media (max-width: 860px) {
-          .guard-band-inner { padding: 22px 20px !important; }
-          .guard-layout { padding: 18px 16px 32px !important; gap: 18px !important; }
-          .guard-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-          .guard-card { padding: 20px !important; }
+          .guard-band-inner { padding: 16px !important; }
+          .guard-layout { padding: 14px 14px 32px !important; gap: 14px !important; }
+          .guard-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; order: 1; }
+          .guard-log { order: 2; }
+          .guard-card { padding: 16px !important; }
           .guard-search-button { flex: 1 1 auto; }
+          .guard-nav-copy, .guard-page-description, .guard-stat-hint { display: none !important; }
         }
 
         @media (max-width: 620px) {
-          .guard-page-meta { width: 100%; }
-          .guard-clock { flex: 1 1 auto; }
-          .guard-nav { flex-direction: column !important; overflow: visible !important; }
-          .guard-nav-item { width: 100% !important; min-width: 0 !important; }
+          .guard-clock { display: none; }
+          .guard-band-inner { padding: 10px 16px !important; flex-wrap: nowrap !important; align-items: center !important; }
+          .guard-nav-item { flex-direction: column; justify-content: center; gap: 4px !important; padding: 8px 4px !important; text-align: center !important; }
+          .guard-nav-item > span:first-child { width: 28px !important; height: 28px !important; background: none !important; }
+          .guard-card-header { margin-bottom: 14px !important; }
+          .guard-segmented { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .guard-filters { flex-wrap: nowrap !important; overflow-x: auto; margin: 0 -16px 14px !important; padding: 0 16px 4px; }
+          .guard-filters > * { flex: 0 0 auto; }
           .guard-form-grid { grid-template-columns: minmax(0, 1fr) !important; }
           .guard-form-grid > div { grid-column: auto !important; }
-          .guard-detail-grid { grid-template-columns: minmax(0, 1fr) !important; }
+          .guard-detail-grid { gap: 12px 14px !important; }
           .guard-action-bar { align-items: stretch !important; }
-          .guard-actions { width: 100%; display: grid !important; grid-template-columns: 1fr; }
-          .guard-actions .guard-btn { width: 100%; }
-          .guard-table-hint { display: block !important; }
-          .guard-result-body { gap: 18px !important; }
+          .guard-actions { width: 100%; display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .guard-actions .guard-btn { width: 100%; padding: 0 8px; }
+          .guard-actions .guard-btn-danger:last-child:nth-child(odd) { grid-column: 1 / -1; }
+          .guard-submit { width: 100%; }
           .guard-photos { width: 100%; }
           .guard-photos figure { flex: 1 1 0; width: auto !important; }
           .guard-photos img,
           .guard-photo-placeholder { width: 100% !important; height: auto !important; aspect-ratio: 1 / 1; }
           .guard-issued { align-items: flex-start !important; }
-        }
 
-        @media (max-width: 340px) {
-          .guard-stat-grid { grid-template-columns: minmax(0, 1fr) !important; }
-          .guard-clock { width: 100%; }
+          /* The log becomes a list: owner and device on the left, event and time on the right. */
+          .guard-table { display: block !important; min-width: 0 !important; }
+          .guard-table thead { display: none; }
+          .guard-table tbody { display: block; }
+          .guard-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 2px 12px;
+            padding: 11px 13px;
+            border-bottom: 1px solid ${C.border};
+          }
+          .guard-row:last-child { border-bottom: 0; }
+          .guard-row td { padding: 0 !important; border: 0 !important; overflow-wrap: anywhere; }
+          .guard-td-owner { grid-area: 1 / 1; }
+          .guard-td-event { grid-area: 1 / 2; justify-self: end; }
+          .guard-td-device { grid-area: 2 / 1; }
+          .guard-td-when { grid-area: 2 / 2; justify-self: end; }
+          .guard-td-when > div { flex-direction: row !important; align-items: baseline; gap: 6px !important; }
+          .guard-td-officer { grid-area: 3 / 1 / auto / -1; font-size: 13px !important; }
+          .guard-table tr:not(.guard-row), .guard-table tr:not(.guard-row) td { display: block; }
         }
       `}</style>
 
@@ -1390,12 +1530,8 @@ export default function GuardDashboard() {
       <div style={styles.pageBand}>
         <div style={styles.pageBandInner} className="guard-band-inner">
           <div>
-            <div style={styles.eyebrow}>
-              <span style={styles.eyebrowDot} />
-              Campus security · Gate operations
-            </div>
             <h1 style={styles.pageTitle}>Guard console</h1>
-            <p style={styles.pageDescription}>
+            <p style={styles.pageDescription} className="guard-page-description">
               Verify registered laptops, issue guest passes, and keep an accurate record of every entry and
               exit at the gate.
             </p>
@@ -1441,7 +1577,7 @@ export default function GuardDashboard() {
                   ...(isConnected ? {} : { backgroundColor: C.muted, boxShadow: 'none' }),
                 }}
               />
-              {isConnected ? 'Live updates connected' : 'Live updates offline'}
+              {isConnected ? 'Live' : 'Offline'}
             </div>
           </div>
         </div>
@@ -1449,7 +1585,6 @@ export default function GuardDashboard() {
 
       <div style={styles.layout} className="guard-layout">
         <aside style={styles.sidebar} className="guard-sidebar">
-          <div style={styles.navLabel}>Workspace</div>
           <nav style={styles.nav} className="guard-nav" aria-label="Guard workspace">
             {actionItems.map((item) => {
               const active = activeTab === item.id
@@ -1468,6 +1603,7 @@ export default function GuardDashboard() {
                   <span style={{ minWidth: 0 }}>
                     <span style={styles.navItemLabel}>{item.label}</span>
                     <span
+                      className="guard-nav-copy"
                       style={{
                         ...styles.navItemCopy,
                         ...(active ? { color: 'rgba(255,255,255,0.68)' } : {}),
@@ -1522,32 +1658,28 @@ export default function GuardDashboard() {
                 <StatCard
                   label="Denied attempts"
                   value={stats.denied}
-                  hint="Rejected at the gate · all time"
+                  hint="Rejected at the gate, all time"
                   icon="alert"
                   tone="danger"
                 />
               </div>
 
               <section style={styles.card} className="guard-card">
-                <header style={styles.cardHeader}>
+                <header style={styles.cardHeader} className="guard-card-header">
                   <div>
-                    <div style={styles.cardEyebrow}>Registry lookup</div>
                     <h2 style={styles.cardTitle}>Laptop & guest lookup</h2>
                     <p style={styles.cardSubtitle}>
-                      Search the registry by 8-digit gate code, student ID, serial number, or guest name.
+                      Scan the QR code, or search by number, student ID, serial or guest name.
                     </p>
                   </div>
-                  <StatusChip tone={lastSynced ? 'success' : 'neutral'}>
-                    {lastSynced ? 'Registry connected' : 'Connecting'}
-                  </StatusChip>
                 </header>
 
-                <div style={styles.segmented} role="group" aria-label="Search by">
+                <div style={styles.segmented} className="guard-segmented" role="group" aria-label="Search by">
                   {[
-                    { id: 'code', label: '8-Digit Code' },
+                    { id: 'code', label: 'Gate code' },
                     { id: 'studentId', label: 'Student ID' },
-                    { id: 'serialNumber', label: 'Serial Number' },
-                    { id: 'guestName', label: 'Guest Name' },
+                    { id: 'serialNumber', label: 'Serial' },
+                    { id: 'guestName', label: 'Guest name' },
                   ].map(({ id, label }) => {
                     const selected = searchType === id
                     return (
@@ -1559,6 +1691,7 @@ export default function GuardDashboard() {
                         onClick={() => {
                           setSearchType(id)
                           setGuestList([])
+                          setStudentLaptops([])
                           setRecord(null)
                           setLookupError('')
                         }}
@@ -1650,11 +1783,45 @@ export default function GuardDashboard() {
                   </div>
                 )}
 
+                {studentLaptops.length > 0 && (
+                  <div style={styles.resultList}>
+                    <div style={styles.resultListHeader}>
+                      {studentLaptops[0].student_full_name || studentLaptops[0].owner_name} has{' '}
+                      {studentLaptops.length} laptops. Choose the one at the gate.
+                    </div>
+                    {studentLaptops.map((laptop) => {
+                      const meta = VERIFICATION_META[laptop.verification_status] || VERIFICATION_META.PENDING
+                      const reported = SECURITY_META[laptop.security_status]
+                      const chip = reported && laptop.security_status !== 'ACTIVE' ? reported : meta
+                      return (
+                        <button
+                          key={laptop.id}
+                          type="button"
+                          className="guard-result-item"
+                          style={styles.resultListItem}
+                          aria-pressed={record?.id === laptop.id}
+                          onClick={() => {
+                            setActionMsg('')
+                            setActionError('')
+                            selectLaptop(laptop)
+                          }}
+                        >
+                          <span style={{ minWidth: 0 }}>
+                            <span style={styles.resultListName}>{laptop.brand} {laptop.model}</span>
+                            <span style={styles.resultListMeta}>Serial {laptop.serial_number}</span>
+                          </span>
+                          <StatusChip tone={chip.tone}>{chip.label}</StatusChip>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
                 {guestList.length > 0 && (
                   <div style={styles.resultList}>
                     <div style={styles.resultListHeader}>
-                      {guestList.length} guest{guestList.length !== 1 ? 's' : ''} found — select a record to open
-                      the pass.
+                      {guestList.length} guest{guestList.length !== 1 ? 's' : ''} found, choose one to open the
+                      pass.
                     </div>
                     {guestList.map((guest) => (
                       <button
@@ -1683,14 +1850,15 @@ export default function GuardDashboard() {
               </section>
 
               {record?.type === 'guest' && (
-                <GuestCard guest={record} onRefresh={refreshRecord} />
+                <Reveal key={record.id}>
+                  <GuestCard guest={record} onRefresh={refreshRecord} />
+                </Reveal>
               )}
 
               {record?.type === 'laptop' && (
-                <section style={styles.card} className="guard-card guard-fade">
-                  <header style={styles.cardHeader}>
+                <Reveal key={record.id}><section style={styles.card} className="guard-card guard-fade">
+                  <header style={styles.cardHeader} className="guard-card-header">
                     <div>
-                      <div style={styles.cardEyebrow}>Registry match</div>
                       <h2 style={styles.cardTitle}>Laptop verification</h2>
                       <p style={styles.cardSubtitle}>
                         Confirm that the physical device matches the registered owner and serial number.
@@ -1737,31 +1905,29 @@ export default function GuardDashboard() {
                   <div style={styles.resultBody} className="guard-result-body">
                     <div style={styles.photos} className="guard-photos">
                       <figure style={styles.figure}>
-                        {record.photo_url ? (
-                          <img
-                            src={buildPhotoUrl(record.photo_url)}
-                            alt={`${record.brand || 'Registered'} laptop`}
-                            style={styles.photo}
-                          />
-                        ) : (
+                        <SafeImage
+                          src={buildPhotoUrl(record.photo_url)}
+                          alt={`${record.brand || 'Registered'} laptop`}
+                          style={styles.photo}
+                          fallback={
                           <div style={styles.photoPlaceholder} className="guard-photo-placeholder">
                             <Icon name="laptop" size={28} />
                           </div>
-                        )}
+                          }
+                        />
                         <figcaption style={styles.figCaption}>Laptop photo</figcaption>
                       </figure>
                       <figure style={styles.figure}>
-                        {record.student_photo_url ? (
-                          <img
-                            src={buildPhotoUrl(record.student_photo_url)}
-                            alt={`${record.owner_name || 'Registered'} student`}
-                            style={styles.photo}
-                          />
-                        ) : (
+                        <SafeImage
+                          src={buildPhotoUrl(record.student_photo_url)}
+                          alt={`${record.owner_name || 'Registered'} student`}
+                          style={styles.photo}
+                          fallback={
                           <div style={styles.photoPlaceholder} className="guard-photo-placeholder">
                             <Icon name="user" size={28} />
                           </div>
-                        )}
+                          }
+                        />
                         <figcaption style={styles.figCaption}>Owner photo</figcaption>
                       </figure>
                     </div>
@@ -1856,25 +2022,22 @@ export default function GuardDashboard() {
                       )}
                     </div>
                   </div>
-                </section>
+                </section></Reveal>
               )}
             </>
           )}
 
           {(activeTab === 'register' || activeTab === 'registerLaptop') && (
             <section style={styles.card} className="guard-card guard-fade">
-              <header style={styles.cardHeader}>
+              <header style={styles.cardHeader} className="guard-card-header">
                 <div>
-                  <div style={styles.cardEyebrow}>
-                    {activeTab === 'register' ? 'Visitor management' : 'Device registry'}
-                  </div>
                   <h2 style={styles.cardTitle}>
                     {activeTab === 'register' ? 'Guest pass registration' : 'Laptop registration'}
                   </h2>
                   <p style={styles.cardSubtitle}>
                     {activeTab === 'register'
                       ? 'Issue a temporary gate pass for a visitor and their device.'
-                      : 'Create a registry entry for a student device presented at the gate.'}
+                      : 'Enter the student ID, check the person, then add the laptop.'}
                   </p>
                 </div>
               </header>
@@ -1887,10 +2050,9 @@ export default function GuardDashboard() {
             </section>
           )}
 
-          <section style={styles.card} className="guard-card">
-            <header style={styles.cardHeader}>
+          <section style={styles.card} className="guard-card guard-log">
+            <header style={styles.cardHeader} className="guard-card-header">
               <div>
-                <div style={styles.cardEyebrow}>Audit trail</div>
                 <h2 style={styles.cardTitle}>Gate activity log</h2>
                 <p style={styles.cardSubtitle}>Every entry and exit recorded at the gate, newest first.</p>
               </div>
@@ -1909,7 +2071,7 @@ export default function GuardDashboard() {
               </button>
             </header>
 
-            <div style={styles.filterBar}>
+            <div style={styles.filterBar} className="guard-filters">
               {filterButtons.map((filter) => (
                 <button
                   key={filter.id}
@@ -2005,7 +2167,7 @@ export default function GuardDashboard() {
                           className="guard-row"
                           style={index % 2 === 1 ? styles.rowAlt : undefined}
                         >
-                          <td style={styles.td}>
+                          <td className="guard-td-event" style={styles.td}>
                             <div style={styles.eventCell}>
                               <ActionBadge action={log.action} />
                               {isGuest && (
@@ -2016,15 +2178,15 @@ export default function GuardDashboard() {
                               )}
                             </div>
                           </td>
-                          <td style={styles.td}>
+                          <td className="guard-td-when" style={styles.td}>
                             <div style={styles.timeCell}>
                               <span style={styles.timeDate}>{when.date}</span>
                               <span style={styles.timeValue}>{when.time}</span>
                             </div>
                           </td>
-                          <td style={styles.td}>{log.scanned_by_name || '—'}</td>
-                          <td style={{ ...styles.td, color: C.text, fontWeight: 600 }}>{owner || '—'}</td>
-                          <td style={styles.td}>{device}</td>
+                          <td className="guard-td-officer" style={styles.td}>{log.scanned_by_name || '—'}</td>
+                          <td className="guard-td-owner" style={{ ...styles.td, color: C.text, fontWeight: 600 }}>{owner || '—'}</td>
+                          <td className="guard-td-device" style={styles.td}>{device}</td>
                         </tr>
                       )
                     })
@@ -2033,9 +2195,6 @@ export default function GuardDashboard() {
               </table>
             </div>
 
-            <div style={styles.tableHint} className="guard-table-hint">
-              Swipe the table sideways to see officer and device columns.
-            </div>
 
             <div style={styles.pagination}>
               <span style={styles.pageInfo}>
@@ -2087,7 +2246,6 @@ export default function GuardDashboard() {
           >
             <header style={styles.notificationHeader}>
               <div>
-                <div style={styles.cardEyebrow}>Security alerts</div>
                 <h2 style={styles.notificationTitle}>Notifications</h2>
                 <p style={styles.notificationSubtitle}>
                   {unreadNotifications > 0
@@ -2161,7 +2319,7 @@ export default function GuardDashboard() {
 function StatCard({ label, value, hint, icon, tone }) {
   const palette = TONES[tone] || TONES.info
   return (
-    <div style={styles.statCard}>
+    <div style={styles.statCard} className="guard-stat">
       <div style={styles.statTop}>
         <span style={styles.statLabel}>{label}</span>
         <span
@@ -2176,7 +2334,7 @@ function StatCard({ label, value, hint, icon, tone }) {
         </span>
       </div>
       <div style={styles.statValue}>{value}</div>
-      <div style={styles.statHint}>{hint}</div>
+      <div style={styles.statHint} className="guard-stat-hint">{hint}</div>
     </div>
   )
 }
@@ -2209,17 +2367,6 @@ const styles = {
     gap: 24,
     flexWrap: 'wrap',
   },
-  eyebrow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-    fontSize: 11,
-    fontWeight: 700,
-    letterSpacing: '0.13em',
-    textTransform: 'uppercase',
-    color: C.navy,
-  },
-  eyebrowDot: { width: 6, height: 6, borderRadius: '50%', backgroundColor: C.gold },
   pageTitle: {
     margin: '8px 0 0',
     fontSize: 'clamp(24px, 3vw, 31px)',
@@ -2231,11 +2378,11 @@ const styles = {
   pageDescription: {
     margin: '8px 0 0',
     maxWidth: 620,
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 1.6,
     color: C.textSoft,
   },
-  pageMeta: { display: 'flex', alignItems: 'stretch', gap: 10, flexWrap: 'wrap' },
+  pageMeta: { display: 'flex', alignItems: 'center', gap: 10 },
   clockBox: {
     padding: '9px 14px',
     border: `1px solid ${C.border}`,
@@ -2244,10 +2391,8 @@ const styles = {
     minWidth: 168,
   },
   clockLabel: {
-    fontSize: 10,
+    fontSize: 14,
     fontWeight: 700,
-    letterSpacing: '0.1em',
-    textTransform: 'uppercase',
     color: C.muted,
   },
   clockValue: {
@@ -2259,7 +2404,7 @@ const styles = {
     letterSpacing: '0.02em',
     color: C.text,
   },
-  clockDate: { marginTop: 1, fontSize: 11.5, color: C.textSoft },
+  clockDate: { marginTop: 1, fontSize: 14, color: C.textSoft },
   systemBox: {
     display: 'flex',
     alignItems: 'center',
@@ -2269,7 +2414,7 @@ const styles = {
     borderRadius: 10,
     backgroundColor: C.greenSoft,
     color: C.green,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: 600,
   },
   onlineDot: {
@@ -2283,7 +2428,6 @@ const styles = {
     position: 'relative',
     padding: '0 12px',
     minHeight: 42,
-    alignSelf: 'stretch',
   },
   notificationBadge: {
     position: 'absolute',
@@ -2295,7 +2439,7 @@ const styles = {
     borderRadius: 999,
     backgroundColor: C.red,
     color: '#fff',
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: 700,
     display: 'grid',
     placeItems: 'center',
@@ -2327,7 +2471,7 @@ const styles = {
     borderBottom: `1px solid ${C.border}`,
   },
   notificationTitle: { margin: '4px 0 0', fontSize: 18, fontWeight: 700, color: C.text },
-  notificationSubtitle: { margin: '4px 0 0', fontSize: 12, color: C.muted },
+  notificationSubtitle: { margin: '4px 0 0', fontSize: 14, color: C.muted },
   notificationToolbar: {
     padding: '10px 20px',
     borderBottom: `1px solid ${C.border}`,
@@ -2346,15 +2490,14 @@ const styles = {
     justifyContent: 'space-between',
     gap: 8,
   },
-  notificationItemTitle: { fontSize: 13, fontWeight: 700, color: C.text },
-  notificationItemBody: { margin: '5px 0 0', fontSize: 12, lineHeight: 1.55, color: C.textSoft },
+  notificationItemTitle: { fontSize: 14, fontWeight: 700, color: C.text },
+  notificationItemBody: { margin: '5px 0 0', fontSize: 14, lineHeight: 1.55, color: C.textSoft },
   notificationItemTime: {
     display: 'block',
     marginTop: 7,
-    fontSize: 10.5,
+    fontSize: 14,
     fontWeight: 600,
     letterSpacing: '0.03em',
-    textTransform: 'uppercase',
     color: C.muted,
   },
   notificationUnreadDot: {
@@ -2390,14 +2533,6 @@ const styles = {
     borderRadius: 14,
     boxShadow: shadow.card,
   },
-  navLabel: {
-    padding: '2px 8px 0',
-    fontSize: 10.5,
-    fontWeight: 700,
-    letterSpacing: '0.12em',
-    textTransform: 'uppercase',
-    color: C.muted,
-  },
   nav: { display: 'flex', flexDirection: 'column', gap: 5 },
   navItem: {
     width: '100%',
@@ -2428,8 +2563,8 @@ const styles = {
     flexShrink: 0,
   },
   navIconActive: { backgroundColor: 'rgba(255,255,255,0.14)', color: C.gold },
-  navItemLabel: { display: 'block', fontSize: 13, fontWeight: 700, lineHeight: 1.25 },
-  navItemCopy: { display: 'block', marginTop: 2, fontSize: 11, lineHeight: 1.4, color: C.muted },
+  navItemLabel: { display: 'block', fontSize: 14, fontWeight: 700, lineHeight: 1.25 },
+  navItemCopy: { display: 'block', marginTop: 2, fontSize: 14, lineHeight: 1.4, color: C.muted },
   sideNote: {
     display: 'flex',
     alignItems: 'flex-start',
@@ -2439,8 +2574,8 @@ const styles = {
     border: `1px solid ${C.goldBorder}`,
     backgroundColor: C.goldSoft,
   },
-  sideNoteTitle: { fontSize: 12, fontWeight: 700, color: '#6B4700' },
-  sideNoteText: { margin: '4px 0 0', fontSize: 11, lineHeight: 1.5, color: '#7A5A12' },
+  sideNoteTitle: { fontSize: 14, fontWeight: 700, color: '#6B4700' },
+  sideNoteText: { margin: '4px 0 0', fontSize: 14, lineHeight: 1.5, color: '#7A5A12' },
 
   main: { display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0 },
 
@@ -2461,10 +2596,8 @@ const styles = {
   },
   statTop: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   statLabel: {
-    fontSize: 10.5,
+    fontSize: 14,
     fontWeight: 700,
-    letterSpacing: '0.07em',
-    textTransform: 'uppercase',
     color: C.muted,
   },
   statIcon: {
@@ -2483,7 +2616,7 @@ const styles = {
     color: C.text,
     fontVariantNumeric: 'tabular-nums',
   },
-  statHint: { fontSize: 11, lineHeight: 1.4, color: C.muted },
+  statHint: { fontSize: 14, lineHeight: 1.4, color: C.muted },
 
   card: {
     padding: 22,
@@ -2500,16 +2633,8 @@ const styles = {
     flexWrap: 'wrap',
     marginBottom: 18,
   },
-  cardEyebrow: {
-    fontSize: 10.5,
-    fontWeight: 700,
-    letterSpacing: '0.1em',
-    textTransform: 'uppercase',
-    color: C.muted,
-    marginBottom: 5,
-  },
   cardTitle: { margin: 0, fontSize: 18, lineHeight: 1.3, fontWeight: 700, letterSpacing: '-0.01em', color: C.text },
-  cardSubtitle: { margin: '5px 0 0', fontSize: 12.5, lineHeight: 1.55, color: C.textSoft },
+  cardSubtitle: { margin: '5px 0 0', fontSize: 14, lineHeight: 1.55, color: C.textSoft },
   chipRow: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
 
   segmented: {
@@ -2523,12 +2648,15 @@ const styles = {
     borderRadius: 9,
   },
   segment: {
+    minHeight: 42,
     padding: '7px 13px',
-    border: '1px solid transparent',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'transparent',
     borderRadius: 7,
     backgroundColor: 'transparent',
     color: C.textSoft,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: 600,
     cursor: 'pointer',
   },
@@ -2545,7 +2673,7 @@ const styles = {
   searchIcon: { position: 'absolute', left: 14, display: 'flex', color: C.muted, pointerEvents: 'none' },
   searchInput: {
     width: '100%',
-    height: 44,
+    height: 48,
     padding: '0 14px 0 42px',
     border: `1.5px solid ${C.borderStrong}`,
     borderRadius: 9,
@@ -2555,13 +2683,13 @@ const styles = {
     outline: 'none',
     transition: 'border-color .16s ease, box-shadow .16s ease',
   },
-  searchButton: { height: 44, padding: '0 16px', borderRadius: 9 },
+  searchButton: {},
   searchHelper: {
     display: 'flex',
     alignItems: 'center',
     gap: 6,
     minHeight: 18,
-    fontSize: 11.5,
+    fontSize: 14,
     fontWeight: 500,
   },
 
@@ -2575,10 +2703,8 @@ const styles = {
     padding: '9px 14px',
     backgroundColor: C.surface,
     borderBottom: `1px solid ${C.border}`,
-    fontSize: 11,
+    fontSize: 14,
     fontWeight: 700,
-    letterSpacing: '0.04em',
-    textTransform: 'uppercase',
     color: C.muted,
   },
   resultListItem: {
@@ -2595,8 +2721,8 @@ const styles = {
     cursor: 'pointer',
     transition: 'background-color .16s ease',
   },
-  resultListName: { display: 'block', fontSize: 13, fontWeight: 700, color: C.text },
-  resultListMeta: { display: 'block', marginTop: 2, fontSize: 11.5, color: C.muted },
+  resultListName: { display: 'block', fontSize: 14, fontWeight: 700, color: C.text },
+  resultListMeta: { display: 'block', overflowWrap: 'anywhere', marginTop: 2, fontSize: 14, color: C.muted },
   monoInline: { fontFamily: C.mono, color: C.navy, fontWeight: 600 },
 
   resultBody: { display: 'flex', gap: 22, flexWrap: 'wrap' },
@@ -2621,7 +2747,7 @@ const styles = {
     backgroundColor: C.surface,
     color: C.muted,
   },
-  figCaption: { marginTop: 6, fontSize: 11, fontWeight: 600, color: C.muted, textAlign: 'center' },
+  figCaption: { marginTop: 6, fontSize: 14, fontWeight: 600, color: C.muted, textAlign: 'center' },
   detailsWrap: { flex: '1 1 340px', minWidth: 0 },
   detailGrid: {
     display: 'grid',
@@ -2632,22 +2758,20 @@ const styles = {
   detailLabel: {
     margin: 0,
     marginBottom: 3,
-    fontSize: 10,
+    fontSize: 14,
     fontWeight: 700,
-    letterSpacing: '0.08em',
-    textTransform: 'uppercase',
     color: C.muted,
   },
   detailValue: {
     margin: 0,
-    fontSize: 13,
+    fontSize: 14,
     lineHeight: 1.5,
     fontWeight: 500,
     color: C.text,
     overflowWrap: 'anywhere',
   },
   mono: { fontFamily: C.mono, color: C.navy, fontWeight: 600, letterSpacing: '0.02em' },
-  alertReason: { marginTop: 5, fontSize: 12, fontWeight: 600 },
+  alertReason: { marginTop: 5, fontSize: 14, fontWeight: 600 },
 
   actionBar: {
     display: 'flex',
@@ -2659,22 +2783,22 @@ const styles = {
     paddingTop: 16,
     borderTop: `1px solid ${C.border}`,
   },
-  actionHint: { margin: 0, flex: '1 1 280px', fontSize: 11.5, lineHeight: 1.55, color: C.muted },
+  actionHint: { margin: 0, flex: '1 1 280px', fontSize: 14, lineHeight: 1.55, color: C.muted },
   actions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  actionButton: { height: 40, padding: '0 15px', borderRadius: 8, fontSize: 12.5 },
+  actionButton: { fontSize: 14 },
 
   formGrid: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 15 },
   field: { display: 'flex', flexDirection: 'column', gap: 5 },
-  fieldLabel: { fontSize: 12, fontWeight: 600, color: C.text },
+  fieldLabel: { fontSize: 14, fontWeight: 600, color: C.text },
   input: {
     width: '100%',
-    height: 42,
+    height: 48,
     padding: '0 12px',
     border: `1.5px solid ${C.borderStrong}`,
     borderRadius: 8,
     backgroundColor: C.card,
     color: C.text,
-    fontSize: 13,
+    fontSize: 14,
     outline: 'none',
     transition: 'border-color .16s ease, box-shadow .16s ease',
   },
@@ -2686,13 +2810,13 @@ const styles = {
     borderRadius: 8,
     backgroundColor: C.card,
     color: C.text,
-    fontSize: 13,
+    fontSize: 14,
     lineHeight: 1.55,
     outline: 'none',
     resize: 'vertical',
   },
-  fieldError: { display: 'block', margin: '5px 0 0', fontSize: 11, fontWeight: 500, color: C.red },
-  fieldHint: { display: 'block', margin: '5px 0 0', fontSize: 11, color: C.muted },
+  fieldError: { display: 'block', margin: '5px 0 0', fontSize: 14, fontWeight: 500, color: C.red },
+  fieldHint: { display: 'block', margin: '5px 0 0', fontSize: 14, color: C.muted },
   formFooter: {
     display: 'flex',
     alignItems: 'center',
@@ -2703,7 +2827,30 @@ const styles = {
     paddingTop: 16,
     borderTop: `1px solid ${C.border}`,
   },
-  formHint: { margin: 0, flex: '1 1 300px', fontSize: 11.5, lineHeight: 1.55, color: C.muted },
+  formHint: { margin: 0, flex: '1 1 300px', fontSize: 14, lineHeight: 1.55, color: C.muted },
+
+  ownerCard: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 14,
+    flexWrap: 'wrap',
+    marginBottom: 16,
+    padding: 14,
+    border: `1px solid ${C.border}`,
+    borderRadius: 12,
+    backgroundColor: C.surface,
+  },
+  ownerPhoto: {
+    width: 84,
+    height: 84,
+    flexShrink: 0,
+    objectFit: 'cover',
+    borderRadius: 10,
+    border: `1px solid ${C.border}`,
+    backgroundColor: C.card,
+  },
+  ownerName: { fontSize: 17, fontWeight: 700, lineHeight: 1.3, color: C.text, overflowWrap: 'anywhere' },
+  ownerMeta: { marginTop: 2, fontSize: 14, color: C.textSoft },
 
   issuedPanel: {
     display: 'flex',
@@ -2726,14 +2873,12 @@ const styles = {
     color: '#fff',
     flexShrink: 0,
   },
-  issuedTitle: { fontSize: 13.5, fontWeight: 700, color: '#0B5B38' },
-  issuedCopy: { margin: '3px 0 0', fontSize: 11.5, lineHeight: 1.5, color: '#276749' },
+  issuedTitle: { fontSize: 14, fontWeight: 700, color: '#0B5B38' },
+  issuedCopy: { margin: '3px 0 0', fontSize: 14, lineHeight: 1.5, color: '#276749' },
   issuedCodeLabel: {
     marginBottom: 4,
-    fontSize: 9.5,
+    fontSize: 14,
     fontWeight: 700,
-    letterSpacing: '0.1em',
-    textTransform: 'uppercase',
     color: '#276749',
   },
   issuedCode: {
@@ -2745,7 +2890,6 @@ const styles = {
     fontFamily: C.mono,
     fontSize: 19,
     fontWeight: 600,
-    letterSpacing: '0.12em',
     lineHeight: 1.3,
     whiteSpace: 'nowrap',
   },
@@ -2799,7 +2943,7 @@ const styles = {
     borderRadius: 7,
     backgroundColor: 'rgba(9, 16, 31, 0.78)',
     color: '#fff',
-    fontSize: 11.5,
+    fontSize: 14,
     fontWeight: 500,
   },
   scannerDot: { width: 6, height: 6, borderRadius: '50%', backgroundColor: C.gold },
@@ -2816,13 +2960,12 @@ const styles = {
 
   filterBar: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 },
   filterButton: {
-    height: 32,
-    padding: '0 11px',
-    border: `1px solid ${C.border}`,
-    borderRadius: 7,
-    backgroundColor: C.card,
-    color: C.textSoft,
-    fontSize: 11.5,
+    height: 40,
+    padding: '0 14px',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderRadius: 8,
+    fontSize: 14,
     fontWeight: 600,
     cursor: 'pointer',
   },
@@ -2839,10 +2982,8 @@ const styles = {
     backgroundColor: '#F7F9FC',
     borderBottom: `1px solid ${C.border}`,
     color: C.muted,
-    fontSize: 10,
+    fontSize: 14,
     fontWeight: 700,
-    letterSpacing: '0.08em',
-    textTransform: 'uppercase',
     whiteSpace: 'nowrap',
   },
   thButton: {
@@ -2861,11 +3002,10 @@ const styles = {
     padding: '11px 14px',
     borderBottom: `1px solid ${C.border}`,
     color: C.textSoft,
-    fontSize: 12.5,
+    fontSize: 14,
     verticalAlign: 'middle',
   },
   rowAlt: { backgroundColor: '#FBFCFE' },
-  tableHint: { display: 'none', marginTop: 8, fontSize: 11, lineHeight: 1.5, color: C.muted },
   eventCell: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   guestTag: {
     display: 'inline-flex',
@@ -2876,15 +3016,13 @@ const styles = {
     border: `1px solid #C3D3F5`,
     backgroundColor: C.navySoft,
     color: C.navy,
-    fontSize: 9.5,
+    fontSize: 14,
     fontWeight: 700,
-    letterSpacing: '0.05em',
-    textTransform: 'uppercase',
     whiteSpace: 'nowrap',
   },
   timeCell: { display: 'flex', flexDirection: 'column', gap: 1 },
-  timeDate: { fontSize: 10.5, fontWeight: 600, color: C.muted },
-  timeValue: { fontSize: 12.5, fontWeight: 600, color: C.text, fontVariantNumeric: 'tabular-nums' },
+  timeDate: { fontSize: 14, fontWeight: 600, color: C.muted },
+  timeValue: { fontSize: 14, fontWeight: 600, color: C.text, fontVariantNumeric: 'tabular-nums' },
   emptyCell: { padding: '40px 16px', textAlign: 'center' },
   emptyIcon: {
     width: 44,
@@ -2898,7 +3036,7 @@ const styles = {
     color: C.muted,
   },
   emptyTitle: { fontSize: 14, fontWeight: 700, color: C.text },
-  emptyText: { margin: '4px auto 0', maxWidth: 360, fontSize: 12, lineHeight: 1.55, color: C.muted },
+  emptyText: { margin: '4px auto 0', maxWidth: 360, fontSize: 14, lineHeight: 1.55, color: C.muted },
 
   pagination: {
     display: 'flex',
@@ -2908,9 +3046,9 @@ const styles = {
     flexWrap: 'wrap',
     marginTop: 14,
   },
-  pageInfo: { fontSize: 11.5, color: C.muted },
+  pageInfo: { fontSize: 14, color: C.muted },
   pageActions: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
-  pageStatus: { fontSize: 11.5, fontWeight: 600, color: C.textSoft, padding: '0 3px' },
+  pageStatus: { fontSize: 14, fontWeight: 600, color: C.textSoft, padding: '0 3px' },
 
   modalOverlay: {
     position: 'fixed',
@@ -2946,8 +3084,8 @@ const styles = {
     flexShrink: 0,
   },
   modalTitle: { margin: 0, fontSize: 16, fontWeight: 700, color: C.text },
-  modalSubtitle: { margin: '3px 0 0', fontSize: 11.5, color: C.textSoft },
-  modalDescription: { margin: '0 0 14px', fontSize: 12, lineHeight: 1.55, color: C.muted },
+  modalSubtitle: { margin: '3px 0 0', fontSize: 14, color: C.textSoft },
+  modalDescription: { margin: '0 0 14px', fontSize: 14, lineHeight: 1.55, color: C.muted },
   modalActions: {
     display: 'flex',
     justifyContent: 'flex-end',

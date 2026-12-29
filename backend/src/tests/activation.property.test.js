@@ -12,7 +12,7 @@ import crypto from 'crypto'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import pool from '../lib/db.js'
-import { activateStudent, setPassword, login, uploadActivationPhoto } from '../controllers/auth.controller.js'
+import { activateStudent, setPassword, login } from '../controllers/auth.controller.js'
 import { generateOtpToken } from '../lib/authUtils.js'
 
 const JWT_SECRET = process.env.JWT_SECRET || 'aastusecretkey123'
@@ -334,10 +334,10 @@ describe('Property 7: Successful set-password creates a STUDENT User, saves emai
 })
 
 // ---------------------------------------------------------------------------
-// Activation photo requirement
+// Activation does not depend on a photo (photos are managed by the admin)
 // ---------------------------------------------------------------------------
-describe('Activation photo requirement', () => {
-  it('set-password returns 400 when the student has not uploaded a photo', async () => {
+describe('Activation without a photo', () => {
+  it('activates a student whose photo has not been added by the admin yet', async () => {
     const id = uniqueStudentId()
     const username = `ph-${crypto.randomUUID().slice(0, 6)}`
     const email = uniqueEmail()
@@ -348,54 +348,13 @@ describe('Activation photo requirement', () => {
     const { req, res } = makeReqRes({ student_id: id, otpToken: token, password: 'validpass123' })
     await setPassword(req, res)
 
-    if (res.statusCode !== 400) {
-      throw new Error(`Expected 400 when photo is missing, got ${res.statusCode}: ${JSON.stringify(res.body)}`)
+    if (res.statusCode !== 201) {
+      throw new Error(`Expected 201 without a photo, got ${res.statusCode}: ${JSON.stringify(res.body)}`)
     }
 
     const userRow = await pool.query(`SELECT "id" FROM "User" WHERE "studentId" = $1`, [id])
-    if (userRow.rows.length > 0) throw new Error('No User record should be created without a photo')
-  })
-
-  it('uploadActivationPhoto stores the uploaded photo path for a valid OTP token', async () => {
-    const id = uniqueStudentId()
-    const username = `up-${crypto.randomUUID().slice(0, 6)}`
-    const email = uniqueEmail()
-    createdStudentIds.push(id)
-    await insertStudent({ id, username, name: 'Uploading Student', email, department: 'CS', photo: null, isActivated: false })
-
-    const token = generateOtpToken(id, email)
-    const { req, res } = makeReqRes({ student_id: id, otpToken: token })
-    req.file = { filename: 'uploaded-photo.jpg' }
-    await uploadActivationPhoto(req, res)
-
-    if (res.statusCode !== 201) {
-      throw new Error(`Expected 201 for photo upload, got ${res.statusCode}: ${JSON.stringify(res.body)}`)
-    }
-    const expectedPhoto = '/uploads/photos/uploaded-photo.jpg'
-    if (res.body.photo !== expectedPhoto) {
-      throw new Error(`Expected photo ${expectedPhoto}, got ${res.body.photo}`)
-    }
-
-    const row = await pool.query(`SELECT "photo" FROM "Student" WHERE "id" = $1`, [id])
-    if (row.rows[0]?.photo !== expectedPhoto) {
-      throw new Error(`Expected Student.photo=${expectedPhoto}, got ${row.rows[0]?.photo}`)
-    }
-  })
-
-  it('uploadActivationPhoto rejects a request without a file', async () => {
-    const id = uniqueStudentId()
-    const username = `nf-${crypto.randomUUID().slice(0, 6)}`
-    const email = uniqueEmail()
-    createdStudentIds.push(id)
-    await insertStudent({ id, username, name: 'No File Student', email, department: 'CS', photo: null, isActivated: false })
-
-    const token = generateOtpToken(id, email)
-    const { req, res } = makeReqRes({ student_id: id, otpToken: token })
-    await uploadActivationPhoto(req, res)
-
-    if (res.statusCode !== 400) {
-      throw new Error(`Expected 400 without file, got ${res.statusCode}: ${JSON.stringify(res.body)}`)
-    }
+    if (userRow.rows.length !== 1) throw new Error('A User record should be created')
+    createdUserIds.push(userRow.rows[0].id)
   })
 })
 

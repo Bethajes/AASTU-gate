@@ -1,113 +1,56 @@
-import { useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Bell, Search, ChevronDown, Menu } from 'lucide-react'
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Bell } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
-import { useSocket } from '../../context/SocketContext'
-import API from '../../api/axios'
 import { buildPhotoUrl } from '../../utils/photoUrl'
+import AASTULogo from '../AASTULogo'
 
-export default function Navbar({ onMenuClick }) {
+export default function Navbar({ unreadCount }) {
   const { user } = useAuth()
-  const { socket } = useSocket()
-  const navigate = useNavigate()
-  const [query, setQuery] = useState('')
-  const [unreadCount, setUnreadCount] = useState(0)
-
-  const loadUnread = useCallback(async () => {
-    try {
-      const res = await API.get('/laptops/my/notifications')
-      const items = Array.isArray(res.data) ? res.data : []
-      setUnreadCount(items.filter((n) => !n.isRead).length)
-    } catch {
-      /* non-critical */
-    }
-  }, [])
-
-  useEffect(() => {
-    loadUnread()
-  }, [loadUnread])
-
-  useEffect(() => {
-    if (!socket) return undefined
-    const handleNotification = () => loadUnread()
-    socket.on('notification:new', handleNotification)
-    return () => socket.off('notification:new', handleNotification)
-  }, [socket, loadUnread])
-
-  const handleSearch = (e) => {
-    e.preventDefault()
-    const value = query.trim()
-    navigate('/student/laptops', { state: value ? { search: value } : undefined })
-  }
+  const photoSrc = buildPhotoUrl(user?.photo)
+  const [failedSrc, setFailedSrc] = useState(null)
 
   return (
-    <div className="h-16 bg-white border-b border-gray-200 px-4 md:px-8 flex items-center justify-between sticky top-0 z-40">
-      {/* Mobile Menu Toggle */}
-      <button
-        onClick={onMenuClick}
-        className="lg:hidden p-2 text-gray-500 hover:bg-gray-50 rounded-lg mr-2"
-        aria-label="Open menu"
+    <header className="sticky top-0 z-30 h-14 lg:h-16 flex items-center gap-1 pl-4 pr-2 lg:px-8 bg-white border-b border-slate-200">
+      <Link to="/student" className="lg:hidden" aria-label="Home">
+        <AASTULogo orientation="horizontal" showText style={{ maxHeight: 34 }} />
+      </Link>
+
+      <Link
+        to="/student/notifications"
+        className="ml-auto relative w-11 h-11 grid place-items-center rounded-xl text-slate-700 hover:bg-slate-100"
+        aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
       >
-        <Menu size={24} />
-      </button>
+        <Bell size={22} aria-hidden="true" />
+        {unreadCount > 0 && (
+          <span className="absolute top-1 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[11px] font-bold leading-[18px] text-center">
+            {unreadCount > 9 ? '9+' : unreadCount}
+          </span>
+        )}
+      </Link>
 
-      {/* Search Bar - Hidden on small mobile */}
-      <form onSubmit={handleSearch} className="flex-1 max-w-md hidden sm:block">
-        <div className="relative group">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-aastu-blue transition-colors" size={18} />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search laptops, serials, or gate codes..."
-            className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-transparent rounded-xl text-sm focus:outline-none focus:bg-white focus:border-aastu-blue/20 transition-all"
+      <Link
+        to="/student/profile"
+        className="flex items-center gap-3 min-h-[44px] px-1.5 lg:pl-3 rounded-xl hover:bg-slate-100"
+        aria-label="My profile"
+      >
+        <span className="hidden lg:block text-right leading-tight">
+          <span className="block text-sm font-semibold text-slate-800">{user?.name}</span>
+          <span className="block text-sm text-slate-500">{user?.studentId}</span>
+        </span>
+        {photoSrc && failedSrc !== photoSrc ? (
+          <img
+            src={photoSrc}
+            alt=""
+            onError={() => setFailedSrc(photoSrc)}
+            className="w-9 h-9 rounded-full object-cover bg-slate-100"
           />
-        </div>
-      </form>
-
-      {/* Right Actions */}
-      <div className="flex items-center gap-2 md:gap-6">
-        {/* Notifications */}
-        <button
-          type="button"
-          onClick={() => navigate('/student/notifications')}
-          className="relative p-2 text-gray-400 hover:text-aastu-blue hover:bg-gray-50 rounded-lg transition-all"
-          aria-label="Open notifications"
-        >
-          <Bell size={20} />
-          {unreadCount > 0 && (
-            <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 bg-red-500 rounded-full border-2 border-white text-[9px] font-bold text-white flex items-center justify-center">
-              {unreadCount > 9 ? '9+' : unreadCount}
-            </span>
-          )}
-        </button>
-
-        {/* Profile */}
-        <button
-          type="button"
-          onClick={() => navigate('/student/profile')}
-          className="flex items-center gap-3 md:pl-6 md:border-l border-gray-100 group cursor-pointer"
-        >
-          <div className="hidden md:flex flex-col items-end">
-            <span className="text-sm font-semibold text-gray-700 leading-tight">{user?.name}</span>
-            <span className="text-[11px] font-medium text-gray-400 uppercase tracking-wider">{user?.studentId}</span>
-          </div>
-          <div className="relative">
-            {user?.photo ? (
-              <img
-                src={buildPhotoUrl(user.photo)}
-                alt={user.name}
-                className="w-9 h-9 rounded-xl object-cover ring-2 ring-gray-50 group-hover:ring-aastu-blue/10 transition-all"
-              />
-            ) : (
-              <div className="w-9 h-9 rounded-xl bg-aastu-blue/10 flex items-center justify-center text-aastu-blue font-bold ring-2 ring-gray-50 group-hover:ring-aastu-blue/10 transition-all">
-                {user?.name?.charAt(0)}
-              </div>
-            )}
-          </div>
-          <ChevronDown size={16} className="text-gray-400 group-hover:text-aastu-blue transition-all" />
-        </button>
-      </div>
-    </div>
+        ) : (
+          <span className="w-9 h-9 rounded-full grid place-items-center bg-aastu-blue text-white font-bold">
+            {user?.name?.charAt(0) || '?'}
+          </span>
+        )}
+      </Link>
+    </header>
   )
 }

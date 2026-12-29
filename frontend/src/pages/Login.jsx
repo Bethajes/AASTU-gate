@@ -3,8 +3,8 @@ import { useNavigate, Link, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../context/AuthContext'
 import API from '../api/axios'
-import AASTULogo from '../components/AASTULogo'
 import AASTUFooter from '../components/AASTUFooter'
+import PublicHeader from '../components/PublicHeader'
 import './login.css'
 
 const HERO_IMAGE = {
@@ -137,11 +137,10 @@ export default function Login() {
   const { login } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const usernameRef = useRef(null)
 
   const successMessage = location.state?.message || ''
-  const currentLang = i18n.language?.startsWith('am') ? 'am' : 'en'
 
   const steps = [
     {
@@ -223,48 +222,13 @@ export default function Login() {
 
   return (
     <div className="login-page">
-      {/* ── Header ── */}
-      <header className="login-header">
-        <Link to="/login" className="login-header__brand" aria-label="AASTU Gate Pass — home">
-          <AASTULogo
-            orientation="horizontal"
-            showText={false}
-            tone="onDark"
-            className="login-header__logo"
-          />
-        </Link>
-
-        <div className="login-header__titles">
-          <span className="login-header__title">AASTU Campus Asset &amp; Security Registry</span>
-          <span className="login-header__sub">Laptop Gate Pass System</span>
-        </div>
-
-        <div className="login-lang" role="group" aria-label="Language">
-          <button
-            type="button"
-            className="login-lang__btn"
-            aria-pressed={currentLang === 'en'}
-            onClick={() => i18n.changeLanguage('en')}
-          >
-            EN
-          </button>
-          <button
-            type="button"
-            className="login-lang__btn"
-            aria-pressed={currentLang === 'am'}
-            onClick={() => i18n.changeLanguage('am')}
-          >
-            አማ
-          </button>
-        </div>
-      </header>
+      <PublicHeader />
 
       {/* ── Body ── */}
       <div className="login-body">
         {/* Brand / hero */}
         <section className="login-hero" aria-labelledby="hero-heading">
           <div className="login-hero__intro">
-            <span className="login-hero__eyebrow">{t('login.heroEyebrow')}</span>
             <h1 id="hero-heading" className="login-hero__title">
               {t('login.heroTitle')}
             </h1>

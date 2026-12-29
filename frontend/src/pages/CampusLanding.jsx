@@ -1,80 +1,138 @@
 import { useEffect } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { BadgeCheck, Clock3, GraduationCap, ShieldCheck } from 'lucide-react'
+import { ArrowRight, CircleCheck, DatabaseZap, GraduationCap, ShieldCheck } from 'lucide-react'
 import AASTUFooter from '../components/AASTUFooter'
-import HeroSection from '../components/digital-campus/HeroSection'
-import Navbar from '../components/digital-campus/Navbar'
-import ServicesStatsSection from '../components/digital-campus/ServicesStatsSection'
-
-const aboutHighlights = [
-  {
-    icon: GraduationCap,
-    title: 'Student-first access',
-    text: 'One account connects students to laptop registration, QR gate passes, and campus entry history.',
-  },
-  {
-    icon: ShieldCheck,
-    title: 'Secure verification',
-    text: 'Role-based access, QR validation, and guard verification help protect campus assets and records.',
-  },
-  {
-    icon: Clock3,
-    title: 'Faster gate workflows',
-    text: 'Guards can verify devices and record entry or exit events online, reducing manual paperwork.',
-  },
-  {
-    icon: BadgeCheck,
-    title: 'Real-time security updates',
-    text: 'Students and security staff are notified as soon as devices are verified, lost, or recovered.',
-  },
-]
+import PublicHeader from '../components/PublicHeader'
+import SampleQr from '../components/SampleQr'
 
 export default function CampusLanding() {
-  const { i18n } = useTranslation()
+  const { t } = useTranslation()
   const location = useLocation()
-  const currentLang = i18n.language?.startsWith('am') ? 'am' : 'en'
 
   useEffect(() => {
     if (!location.hash) return
-    const target = document.querySelector(location.hash)
-    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: 'start' })
   }, [location.hash])
 
+  const steps = [1, 2, 3, 4].map((n) => ({
+    n,
+    title: t(`login.step${n}Title`),
+    desc: t(`login.step${n}Desc`),
+  }))
+
+  const roles = [
+    { icon: GraduationCap, key: 'student' },
+    { icon: ShieldCheck, key: 'guard' },
+    { icon: DatabaseZap, key: 'admin' },
+  ]
+
   return (
-    <div className="login-page-shell">
-      <Navbar
-        currentLang={currentLang}
-        onChangeLanguage={(language) => i18n.changeLanguage(language)}
+    <div className="pub-page">
+      <PublicHeader
+        showSignIn
+        nav={
+          <nav className="pub-nav" aria-label={t('home.navLabel')}>
+            <a href="#how-it-works">{t('home.navHow')}</a>
+            <a href="#who-it-is-for">{t('home.navWho')}</a>
+          </nav>
+        }
       />
 
-      <main className="campus-landing-main">
-        <HeroSection />
-        <ServicesStatsSection />
+      <main>
+        <section className="home-hero">
+          <div className="home-hero__inner">
+            <div className="home-hero__copy">
+              <h1>{t('home.heroTitle')}</h1>
+              <p>{t('home.heroDesc')}</p>
+              <div className="home-hero__cta">
+                <Link to="/activate" className="pub-btn pub-btn--gold">
+                  {t('login.activate')}
+                  <ArrowRight size={18} aria-hidden="true" />
+                </Link>
+                <Link to="/login/signin" className="pub-btn pub-btn--ghost">
+                  {t('login.submit')}
+                </Link>
+              </div>
+            </div>
 
-        <section className="campus-about-section" id="about" aria-labelledby="campus-about-title">
-          <div className="campus-about-copy">
-            <span>About the platform</span>
-            <h2 id="campus-about-title">Built for secure, connected laptop gate operations.</h2>
-            <p>
-              AASTU Digital Campus Services brings student identity, laptop registration, QR gate
-              verification, and campus security updates into one reliable university portal.
-            </p>
+            <div className="home-hero__visual">
+              <picture>
+                <source media="(max-width: 767px)" srcSet="/hero/campus-hero-mobile.jpg" />
+                <img
+                  src="/hero/campus-hero-1200.jpg"
+                  alt={t('home.heroAlt')}
+                  width="1200"
+                  height="900"
+                  fetchPriority="high"
+                />
+              </picture>
+
+              <figure className="gate-pass">
+                <figcaption className="gate-pass__head">
+                  <span>{t('home.passTitle')}</span>
+                  <span className="gate-pass__sample">{t('home.passSample')}</span>
+                </figcaption>
+                <SampleQr className="gate-pass__qr" />
+                <div className="gate-pass__code">4827 1935</div>
+                <div className="gate-pass__status">
+                  <CircleCheck size={16} aria-hidden="true" />
+                  {t('home.passVerified')}
+                </div>
+              </figure>
+            </div>
           </div>
-          <div className="campus-about-grid">
-            {aboutHighlights.map((item) => {
-              const Icon = item.icon
+        </section>
+
+        <section className="home-section" id="how-it-works" aria-labelledby="how-title">
+          <div className="home-section__head">
+            <h2 id="how-title">{t('home.howTitle')}</h2>
+            <p>{t('home.howDesc')}</p>
+          </div>
+          <ol className="home-steps">
+            {steps.map((step) => (
+              <li key={step.n}>
+                <span className="home-steps__num" aria-hidden="true">{step.n}</span>
+                <div>
+                  <h3>{step.title}</h3>
+                  <p>{step.desc}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section className="home-section home-section--tint" id="who-it-is-for" aria-labelledby="who-title">
+          <div className="home-section__head">
+            <h2 id="who-title">{t('home.whoTitle')}</h2>
+          </div>
+          <div className="home-roles">
+            {roles.map((role) => {
+              const Icon = role.icon
               return (
-                <article className="campus-about-card" key={item.title}>
-                  <span className="campus-about-icon">
-                    <Icon size={21} aria-hidden="true" />
-                  </span>
-                  <h3>{item.title}</h3>
-                  <p>{item.text}</p>
+                <article key={role.key}>
+                  <Icon size={26} aria-hidden="true" />
+                  <h3>{t(`home.${role.key}Title`)}</h3>
+                  <ul>
+                    {[1, 2, 3].map((n) => (
+                      <li key={n}>{t(`home.${role.key}${n}`)}</li>
+                    ))}
+                  </ul>
                 </article>
               )
             })}
           </div>
+        </section>
+
+        <section className="home-cta">
+          <div>
+            <h2>{t('home.ctaTitle')}</h2>
+            <p>{t('home.ctaDesc')}</p>
+          </div>
+          <Link to="/activate" className="pub-btn pub-btn--gold">
+            {t('login.activate')}
+            <ArrowRight size={18} aria-hidden="true" />
+          </Link>
         </section>
       </main>
 

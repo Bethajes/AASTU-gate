@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { useAuth } from './context/AuthContext'
 import CampusLanding from './pages/CampusLanding'
@@ -12,8 +13,10 @@ import SecurityView from './pages/student/SecurityView'
 import NotificationsView from './pages/student/NotificationsView'
 import ProfileView from './pages/student/ProfileView'
 import SettingsView from './pages/student/SettingsView'
-import GuardDashboard from './pages/GuardDashboard'
-import AdminDashboard from './pages/AdminDashboard'
+
+// Staff pages carry the QR scanner and charts, so students never download them.
+const GuardDashboard = lazy(() => import('./pages/GuardDashboard'))
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'))
 
 const PrivateRoute = ({ children, roles }) => {
   const { user } = useAuth()
@@ -25,39 +28,41 @@ const PrivateRoute = ({ children, roles }) => {
 export default function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/login" element={<CampusLanding />} />
-        <Route path="/login/signin" element={<Login />} />
-        <Route path="/activate" element={<Activate />} />
-        <Route path="/forgot-password" element={<ForgotPassword />} />
-        <Route
-          path="/student"
-          element={
-            <PrivateRoute roles={['STUDENT']}>
-              <StudentPortal />
+      <Suspense fallback={<p className="p-8 text-center text-slate-600">Loading…</p>}>
+        <Routes>
+          <Route path="/login" element={<CampusLanding />} />
+          <Route path="/login/signin" element={<Login />} />
+          <Route path="/activate" element={<Activate />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route
+            path="/student"
+            element={
+              <PrivateRoute roles={['STUDENT']}>
+                <StudentPortal />
+              </PrivateRoute>
+            }
+          >
+            <Route index element={<DashboardHome />} />
+            <Route path="laptops" element={<LaptopsView />} />
+            <Route path="register" element={<RegisterLaptopView />} />
+            <Route path="security" element={<SecurityView />} />
+            <Route path="notifications" element={<NotificationsView />} />
+            <Route path="profile" element={<ProfileView />} />
+            <Route path="settings" element={<SettingsView />} />
+          </Route>
+          <Route path="/guard" element={
+            <PrivateRoute roles={['GUARD']}>
+              <GuardDashboard />
             </PrivateRoute>
-          }
-        >
-          <Route index element={<DashboardHome />} />
-          <Route path="laptops" element={<LaptopsView />} />
-          <Route path="register" element={<RegisterLaptopView />} />
-          <Route path="security" element={<SecurityView />} />
-          <Route path="notifications" element={<NotificationsView />} />
-          <Route path="profile" element={<ProfileView />} />
-          <Route path="settings" element={<SettingsView />} />
-        </Route>
-        <Route path="/guard" element={
-          <PrivateRoute roles={['GUARD']}>
-            <GuardDashboard />
-          </PrivateRoute>
-        } />
-        <Route path="/admin" element={
-          <PrivateRoute roles={['ADMIN']}>
-            <AdminDashboard />
-          </PrivateRoute>
-        } />
-        <Route path="*" element={<Navigate to="/login" />} />
-      </Routes>
+          } />
+          <Route path="/admin" element={
+            <PrivateRoute roles={['ADMIN']}>
+              <AdminDashboard />
+            </PrivateRoute>
+          } />
+          <Route path="*" element={<Navigate to="/login" />} />
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   )
 }

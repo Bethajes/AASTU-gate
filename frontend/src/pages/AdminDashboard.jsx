@@ -1,7 +1,16 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { useNavigate } from 'react-router-dom'
+import {
+  Bell, ChartColumn, ChevronDown, Download, KeyRound, Laptop, LayoutDashboard, LogOut, Menu, PanelLeft, Plus,
+  ScrollText, Search, Settings, ShieldAlert, Users, X,
+} from 'lucide-react'
 import API from '../api/axios'
+import AASTULogo from '../components/AASTULogo'
+import Alert from '../components/student/Alert'
+import Modal from '../components/ui/Modal'
+import Pagination from '../components/ui/Pagination'
+import { formatDateTime } from '../utils/time'
 import StudentsTab from './StudentsTab'
 import BulkUploadModal from './BulkUploadModal'
 import BulkPhotoUploadModal from './BulkPhotoUploadModal'
@@ -12,21 +21,17 @@ import {
   AreaChart, Area
 } from 'recharts'
 
-// ─── Google Fonts Injection ───────────────────────────────────────────────────
-const fontLink = document.createElement('link')
-fontLink.rel = 'stylesheet'
-fontLink.href = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap'
-if (!document.head.querySelector('[href*="IBM+Plex"]')) document.head.appendChild(fontLink)
-
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const TABS = [
-  { id: 'overview',  label: 'Overview',    icon: '▣' },
-  { id: 'students',  label: 'Students',    icon: '◎' },
-  { id: 'laptops',   label: 'Laptops',     icon: '▤' },
-  { id: 'lostStolen', label: 'Lost & Stolen', icon: '!' },
-  { id: 'logs',      label: 'Gate Logs',   icon: '▦' },
-  { id: 'analytics', label: 'Analytics',   icon: '▲' },
+  { id: 'overview', label: 'Overview', Icon: LayoutDashboard, title: 'Overview' },
+  { id: 'students', label: 'Students', Icon: Users, title: 'Students' },
+  { id: 'laptops', label: 'Laptops', Icon: Laptop, title: 'Laptops' },
+  { id: 'lostStolen', label: 'Lost & Stolen', Icon: ShieldAlert, title: 'Lost and stolen laptops' },
+  { id: 'logs', label: 'Gate Logs', Icon: ScrollText, title: 'Gate log' },
+  { id: 'analytics', label: 'Analytics', Icon: ChartColumn, title: 'Analytics' },
+  { id: 'reports', label: 'Reports', Icon: Download, title: 'Reports' },
+  { id: 'settings', label: 'Settings', Icon: Settings, title: 'Settings' },
 ]
 
 const PAGE_SIZE = 20
@@ -37,11 +42,11 @@ function useDashboardData() {
   const [laptops, setLaptops] = useState([])
   const [logs, setLogs]       = useState([])
   const [reports, setReports] = useState([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError]     = useState(null)
 
+  // `loading` covers the first load only, so a refresh keeps the open tab and its filters.
   const fetchAllData = useCallback(async () => {
-    setLoading(true); setError(null)
     try {
       const [laptopsRes, logsRes, reportsRes] = await Promise.all([
         API.get('/laptops/all'),
@@ -51,6 +56,7 @@ function useDashboardData() {
       setLaptops(laptopsRes.data)
       setLogs(logsRes.data)
       setReports(reportsRes.data)
+      setError(null)
     } catch (err) {
       setError(err?.response?.data?.message ?? 'Failed to load dashboard data.')
     } finally {
@@ -67,42 +73,39 @@ function useDashboardData() {
 function buildChartData(logs, laptops) {
   const now = new Date()
   const last24h = new Date(now - 24 * 60 * 60 * 1000)
-  const last7d  = new Date(now - 7 * 24 * 60 * 60 * 1000)
-  const last28d = new Date(now - 28 * 24 * 60 * 60 * 1000)
 
   const hourlyMap = {}
   logs.forEach(log => {
     const d = new Date(log.scanned_at)
     if (d >= last24h) hourlyMap[d.getHours()] = (hourlyMap[d.getHours()] || 0) + 1
   })
-  const hourly = Array.from({ length: 24 }, (_, i) => ({ hour: `${i}h`, scans: hourlyMap[i] || 0 }))
+  const hourly = Array.from({ length: 24 }, (_, i) => {
+    const hour = (now.getHours() + 1 + i) % 24
+    return { hour: `${hour}h`, scans: hourlyMap[hour] || 0 }
+  })
 
-  const dailyMap = {}
-  logs.forEach(log => {
-    const d = new Date(log.scanned_at)
-    if (d >= last7d) {
-      const day = d.toLocaleDateString('en-US', { weekday: 'short' })
-      dailyMap[day] = (dailyMap[day] || 0) + 1
+  const daily = Array.from({ length: 7 }, (_, i) => {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - i))
+    return {
+      day: date.toLocaleDateString('en-GB', { weekday: 'short' }),
+      scans: logs.filter(log => isSameDay(new Date(log.scanned_at), date)).length,
     }
   })
-  const weekDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-  const daily = weekDays.map(day => ({ day, scans: dailyMap[day] || 0 }))
 
-  const weeklyMap = {}
-  logs.forEach(log => {
-    const d = new Date(log.scanned_at)
-    if (d >= last28d) {
-      const wk = `W${Math.floor((d - last28d) / (7 * 24 * 60 * 60 * 1000)) + 1}`
-      weeklyMap[wk] = (weeklyMap[wk] || 0) + 1
+  const weekMs = 7 * 24 * 60 * 60 * 1000
+  const weekly = ['3 weeks ago', '2 weeks ago', 'Last week', 'This week'].map((week, i) => {
+    const age = 3 - i
+    return {
+      week,
+      scans: logs.filter(log => Math.floor((now - new Date(log.scanned_at)) / weekMs) === age).length,
     }
   })
-  const weekly = Object.entries(weeklyMap).map(([week, scans]) => ({ week, scans }))
 
   const onCampus  = laptops.filter(l => l.is_in_campus).length
   const offCampus = laptops.length - onCampus
   const statusDistribution = [
-    { name: 'On Campus',  value: onCampus,  color: '#10b981' },
-    { name: 'Off Campus', value: offCampus, color: '#f43f5e' },
+    { name: 'On Campus',  value: onCampus,  color: '#0033A0' },
+    { name: 'Off Campus', value: offCampus, color: '#94a3b8' },
   ]
 
   const studentMap = {}
@@ -140,26 +143,30 @@ function exportLaptopsToCSV(laptops) {
     l.security_status || 'ACTIVE',
     l.registered_at ? new Date(l.registered_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
   ])
-  downloadCSV(`laptops-${new Date().toISOString().split('T')[0]}.csv`, header, rows)
+  downloadCSV(`laptops-${todayISO()}.csv`, header, rows)
 }
 
-function todayISO() { return new Date().toISOString().split('T')[0] }
+function isSameDay(a, b) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+}
+
+const isToday = (value) => isSameDay(new Date(value), new Date())
+
+/** Local date for file names, e.g. 2026-01-31. */
+function todayISO() { return new Date().toLocaleDateString('en-CA') }
 
 // ─── CSS-in-JS Global Styles ──────────────────────────────────────────────────
 
 const globalCSS = `
-  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
-
-  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
   :root {
     --navy-950: #060d1f;
-    --navy-900: #0c1635;
+    --navy-900: #061746;
     --navy-800: #0f1f4a;
     --navy-700: #162552;
     --navy-600: #1d3060;
-    --blue-500: #2563eb;
-    --blue-400: #3b82f6;
+    --slate-50: #f8fafc;
+    --blue-500: #0033a0;
+    --blue-400: #3b66c4;
     --blue-300: #93c5fd;
     --slate-100: #f1f5f9;
     --slate-200: #e2e8f0;
@@ -175,14 +182,14 @@ const globalCSS = `
     --red-100: #ffe4e6;
     --amber-500: #f59e0b;
     --amber-100: #fef3c7;
-    --font-main: 'IBM Plex Sans', -apple-system, sans-serif;
-    --font-mono: 'IBM Plex Mono', 'Courier New', monospace;
+    --font-main: 'Inter', system-ui, sans-serif;
+    --font-mono: ui-monospace, 'Courier New', monospace;
     --shadow-sm: 0 1px 3px rgba(0,0,0,.06), 0 1px 2px rgba(0,0,0,.04);
     --shadow-md: 0 4px 12px rgba(0,0,0,.08), 0 2px 4px rgba(0,0,0,.04);
     --shadow-lg: 0 12px 32px rgba(0,0,0,.12), 0 4px 8px rgba(0,0,0,.06);
     --radius-sm: 6px;
     --radius-md: 10px;
-    --radius-lg: 16px;
+    --radius-lg: 14px;
     --transition: 0.18s cubic-bezier(0.4, 0, 0.2, 1);
   }
 
@@ -190,206 +197,94 @@ const globalCSS = `
 
   /* Sidebar */
   .aastu-sidebar {
-    position: fixed; top: 0; left: 0; height: 100vh; width: 240px;
-    background: var(--navy-900);
-    border-right: 1px solid rgba(255,255,255,0.06);
-    display: flex; flex-direction: column;
-    z-index: 100;
-    transition: width var(--transition);
-    overflow: hidden;
+    position: fixed; inset: 0 auto 0 0; width: 236px;
+    background: var(--navy-900); color: #fff;
+    display: flex; flex-direction: column; z-index: 100;
   }
-  .aastu-sidebar.collapsed { width: 64px; }
-
-  .sidebar-logo {
-    display: flex; align-items: center; gap: 10px;
-    padding: 22px 20px 18px;
-    border-bottom: 1px solid rgba(255,255,255,0.07);
-    min-height: 72px;
-  }
-  .sidebar-logo-mark {
-    width: 34px; height: 34px; flex-shrink: 0;
-    background: linear-gradient(135deg, var(--blue-400), var(--blue-500));
-    border-radius: var(--radius-sm);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 16px; font-weight: 700; color: #fff;
-    box-shadow: 0 2px 8px rgba(37,99,235,0.4);
-  }
-  .sidebar-logo-text { overflow: hidden; white-space: nowrap; }
-  .sidebar-logo-title { font-size: 13px; font-weight: 700; color: #fff; letter-spacing: 0.02em; line-height: 1.2; }
-  .sidebar-logo-sub   { font-size: 10px; color: var(--slate-400); letter-spacing: 0.05em; text-transform: uppercase; margin-top: 2px; }
-
-  .sidebar-nav { flex: 1; padding: 16px 10px; overflow-y: auto; }
-  .sidebar-section-label {
-    font-size: 9.5px; font-weight: 600; letter-spacing: 0.1em;
-    text-transform: uppercase; color: var(--slate-500);
-    padding: 8px 10px 4px; white-space: nowrap; overflow: hidden;
-  }
+  .aastu-sidebar.collapsed { width: 68px; }
+  .sidebar-logo { display: flex; align-items: center; justify-content: space-between; min-height: 64px; padding: 0 14px; }
+  .sidebar-logo .logo-badge { height: 38px; max-height: 38px; padding: 4px 8px; background: #fff; border-radius: 8px; }
+  .sidebar-nav { flex: 1; padding: 8px 10px; overflow-y: auto; }
   .sidebar-item {
-    display: flex; align-items: center; gap: 12px;
-    padding: 9px 10px; border-radius: var(--radius-sm);
-    cursor: pointer; margin-bottom: 2px;
-    transition: background var(--transition), color var(--transition);
-    color: var(--slate-400); font-size: 13.5px; font-weight: 500;
-    white-space: nowrap; overflow: hidden;
+    display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px;
+    padding: 0 13px; margin-bottom: 2px; border-radius: 9px;
+    color: rgba(255,255,255,0.8); font-size: 15px; font-weight: 500; white-space: nowrap; text-align: left;
   }
-  .sidebar-item:hover { background: rgba(255,255,255,0.06); color: #fff; }
-  .sidebar-item.active {
-    background: rgba(37,99,235,0.18);
-    color: var(--blue-300);
-    box-shadow: inset 3px 0 0 var(--blue-400);
-  }
-  .sidebar-icon {
-    width: 20px; height: 20px; flex-shrink: 0;
-    display: flex; align-items: center; justify-content: center;
-    font-size: 15px;
-  }
-  .sidebar-collapse-btn {
-    margin: 0 10px 16px;
-    display: flex; align-items: center; gap: 12px;
-    padding: 8px 10px; border-radius: var(--radius-sm);
-    cursor: pointer; color: var(--slate-500); font-size: 12px;
-    transition: background var(--transition), color var(--transition);
-    border: none; background: transparent; width: calc(100% - 20px);
-  }
-  .sidebar-collapse-btn:hover { background: rgba(255,255,255,0.05); color: var(--slate-300); }
+  .sidebar-item svg { flex-shrink: 0; }
+  .sidebar-item:hover { background: rgba(255,255,255,0.09); color: #fff; }
+  .sidebar-item[aria-current] { background: #fff; color: var(--navy-900); font-weight: 600; }
+  .aastu-sidebar :focus-visible { outline-color: #f4b400; }
+  .sidebar-collapse { padding: 8px 10px 14px; }
+  .sidebar-close, .sidebar-backdrop, .topbar-menu { display: none; }
 
   /* Topbar */
   .aastu-topbar {
-    position: fixed; top: 0; left: 240px; right: 0; height: 64px;
-    background: #fff;
-    border-bottom: 1px solid var(--slate-200);
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 0 28px;
-    z-index: 90;
-    transition: left var(--transition);
-    box-shadow: var(--shadow-sm);
+    position: fixed; top: 0; left: 236px; right: 0; height: 64px; z-index: 90;
+    display: flex; align-items: center; gap: 6px; padding: 0 28px;
+    background: #fff; border-bottom: 1px solid var(--slate-200);
   }
-  .aastu-topbar.sidebar-collapsed { left: 64px; }
-
-  .topbar-left { display: flex; align-items: center; gap: 16px; }
-  .topbar-breadcrumb { font-size: 13px; color: var(--slate-400); display: flex; align-items: center; gap: 6px; }
-  .topbar-breadcrumb strong { color: var(--slate-700); font-weight: 600; }
-  .topbar-right { display: flex; align-items: center; gap: 8px; }
-
-  .topbar-btn {
-    width: 36px; height: 36px;
-    border: 1px solid var(--slate-200); border-radius: var(--radius-sm);
-    background: transparent; cursor: pointer; font-size: 16px;
-    display: flex; align-items: center; justify-content: center;
-    color: var(--slate-500); transition: all var(--transition);
-    position: relative;
-  }
-  .topbar-btn:hover { background: var(--slate-100); color: var(--slate-700); border-color: var(--slate-300); }
-
+  .aastu-topbar.sidebar-collapsed { left: 68px; }
+  .topbar-title { flex: 1; min-width: 0; font-size: 20px; font-weight: 700; color: #0f172a; }
   .topbar-badge {
-    position: absolute; top: 6px; right: 6px;
-    width: 7px; height: 7px; border-radius: 50%;
-    background: var(--red-500); border: 1.5px solid #fff;
+    position: absolute; top: 9px; right: 9px; width: 9px; height: 9px;
+    border-radius: 50%; background: #be123c; border: 1.5px solid #fff;
   }
-
   .topbar-profile {
-    display: flex; align-items: center; gap: 10px;
-    padding: 5px 12px 5px 5px;
-    border: 1px solid var(--slate-200); border-radius: var(--radius-md);
-    cursor: pointer; background: transparent;
-    transition: all var(--transition);
+    display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 8px;
+    border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--slate-700);
   }
-  .topbar-profile:hover { background: var(--slate-50); border-color: var(--slate-300); }
+  .topbar-profile:hover { background: var(--slate-100); }
   .topbar-avatar {
-    width: 28px; height: 28px; border-radius: 50%;
-    background: linear-gradient(135deg, var(--blue-400), var(--navy-800));
-    display: flex; align-items: center; justify-content: center;
-    font-size: 11px; font-weight: 700; color: #fff; flex-shrink: 0;
+    width: 34px; height: 34px; border-radius: 50%; background: var(--blue-500);
+    display: grid; place-items: center; font-size: 13px; font-weight: 700; color: #fff;
   }
-  .topbar-profile-info { text-align: left; }
-  .topbar-profile-name { font-size: 12.5px; font-weight: 600; color: var(--slate-700); line-height: 1.2; }
-  .topbar-profile-role { font-size: 10.5px; color: var(--slate-400); }
-  .logout-btn {
-    display: flex; align-items: center; gap: 6px;
-    padding: 6px 12px; border-radius: var(--radius-sm);
-    background: transparent; border: 1px solid var(--slate-200);
-    color: var(--slate-500); font-size: 12px; font-weight: 500;
-    cursor: pointer; transition: all var(--transition);
-    font-family: var(--font-main);
+  .topbar-popover {
+    position: absolute; top: calc(100% + 8px); right: 0; z-index: 220;
+    background: #fff; border: 1px solid var(--slate-200); border-radius: 12px; box-shadow: var(--shadow-lg);
   }
-  .logout-btn:hover { background: var(--red-100); color: var(--red-500); border-color: var(--red-500); }
+  .topbar-notifications { width: 360px; max-height: min(460px, 75vh); overflow-y: auto; }
 
   /* Main Content */
   .aastu-main {
-    margin-left: 240px; margin-top: 64px;
-    padding: 28px; min-height: calc(100vh - 64px);
-    transition: margin-left var(--transition);
-    display: flex; flex-direction: column; gap: 0;
+    margin-left: 236px; padding: 88px 28px 28px; min-height: 100vh; min-height: 100dvh;
   }
-  .aastu-main.sidebar-collapsed { margin-left: 64px; }
-
-  /* Page Header */
-  .page-header { margin-bottom: 24px; }
-  .page-title { font-size: 22px; font-weight: 700; color: var(--slate-900, #0f172a); letter-spacing: -0.02em; }
-  .page-subtitle { font-size: 13px; color: var(--slate-400); margin-top: 3px; }
+  .aastu-main.sidebar-collapsed { margin-left: 68px; }
 
   /* Stat Cards */
-  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; margin-bottom: 24px; }
-  .stat-card {
-    background: #fff; border-radius: var(--radius-lg); padding: 20px 22px;
-    border: 1px solid var(--slate-200); box-shadow: var(--shadow-sm);
-    display: flex; align-items: flex-start; gap: 14px;
-    transition: box-shadow var(--transition), transform var(--transition);
-    position: relative; overflow: hidden;
-  }
-  .stat-card::after {
-    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
-    background: linear-gradient(90deg, var(--stat-color, var(--blue-500)), transparent);
-  }
-  .stat-card:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
-  .stat-icon {
-    width: 40px; height: 40px; border-radius: var(--radius-sm);
-    background: var(--stat-bg, #eff6ff);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 18px; flex-shrink: 0;
-  }
-  .stat-body { flex: 1; min-width: 0; }
-  .stat-value { font-size: 26px; font-weight: 700; color: var(--slate-900, #0f172a); line-height: 1.1; letter-spacing: -0.03em; }
-  .stat-label { font-size: 12px; color: var(--slate-500); margin-top: 3px; font-weight: 500; }
-  .stat-delta { font-size: 11px; margin-top: 6px; font-weight: 500; display: flex; align-items: center; gap: 3px; }
-  .stat-delta.up { color: var(--green-500); }
-  .stat-delta.neutral { color: var(--slate-400); }
+  .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
+  .stat-card { background: #fff; border-radius: 14px; padding: 18px 20px; border: 1px solid var(--slate-200); }
+  .stat-value { font-size: 28px; font-weight: 700; color: #0f172a; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .stat-label { font-size: 14px; color: var(--slate-600); }
 
   /* Content Card */
   .content-card {
     background: #fff; border-radius: var(--radius-lg);
-    border: 1px solid var(--slate-200); box-shadow: var(--shadow-sm);
-    overflow: hidden;
+    border: 1px solid var(--slate-200); overflow: hidden; min-width: 0;
   }
-  .content-card + .content-card { margin-top: 20px; }
   .card-header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 18px 22px; border-bottom: 1px solid var(--slate-100);
     flex-wrap: wrap; gap: 12px;
   }
-  .card-header-left { display: flex; align-items: center; gap: 10px; }
-  .card-icon {
-    width: 32px; height: 32px; border-radius: var(--radius-sm);
-    background: var(--slate-100); display: flex; align-items: center;
-    justify-content: center; font-size: 15px;
-  }
-  .card-title { font-size: 14px; font-weight: 600; color: var(--slate-800); }
-  .card-subtitle { font-size: 12px; color: var(--slate-400); margin-top: 1px; }
+  .card-title { font-size: 16px; font-weight: 700; color: var(--slate-800); }
+  .card-subtitle { font-size: 12px; color: var(--slate-500); margin-top: 1px; }
   .card-body { padding: 22px; }
   .card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
   /* Chart Grid */
-  .chart-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 20px; }
-  @media (max-width: 900px) { .chart-grid-2 { grid-template-columns: 1fr; } }
+  .chart-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 20px; }
+  @media (max-width: 1000px) { .chart-grid-2 { grid-template-columns: minmax(0, 1fr); } }
+
+  .admin-filters { display: flex; flex-direction: column; gap: 10px; padding: 14px 22px; border-bottom: 1px solid var(--slate-200); }
+  .admin-empty { padding: 48px 20px; text-align: center; color: var(--slate-600); }
 
   /* Tables */
   .table-wrapper { overflow-x: auto; }
-  table.data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.data-table { width: 100%; border-collapse: collapse; font-size: 14px; }
   table.data-table thead tr { background: var(--slate-50); }
   table.data-table thead th {
     padding: 11px 14px; text-align: left;
-    font-size: 11px; font-weight: 600; letter-spacing: 0.06em;
-    text-transform: uppercase; color: var(--slate-500);
+    font-size: 13px; font-weight: 600; color: var(--slate-600);
     border-bottom: 1px solid var(--slate-200);
     white-space: nowrap; position: sticky; top: 0;
     background: var(--slate-50); z-index: 1;
@@ -401,16 +296,16 @@ const globalCSS = `
   table.data-table tbody tr:hover { background: var(--slate-50); }
   table.data-table tbody tr:last-child { border-bottom: none; }
   table.data-table td { padding: 12px 14px; color: var(--slate-700); vertical-align: middle; }
+  table.data-table tr.is-selected { background: #eff4ff; }
   body.admin-dense table.data-table td { padding: 8px 10px; }
   body.admin-dense table.data-table th { padding: 8px 10px; }
 
   /* Badges */
   .badge {
     display: inline-flex; align-items: center; gap: 5px;
-    padding: 3px 9px; border-radius: 20px; font-size: 11px; font-weight: 600;
+    padding: 3px 9px; border-radius: 6px; font-size: 13px; font-weight: 600;
     white-space: nowrap;
   }
-  .badge-dot { width: 6px; height: 6px; border-radius: 50%; }
   .badge-green  { background: var(--green-100); color: #065f46; }
   .badge-red    { background: var(--red-100);   color: #9f1239; }
   .badge-yellow { background: #fef3c7; color: #92400e; }
@@ -421,15 +316,15 @@ const globalCSS = `
   /* Buttons */
   .btn {
     display: inline-flex; align-items: center; gap: 6px;
-    padding: 8px 14px; border-radius: var(--radius-sm);
-    font-family: var(--font-main); font-size: 12.5px; font-weight: 600;
+    min-height: 44px; padding: 0 16px; border-radius: 8px;
+    font-family: var(--font-main); font-size: 14px; font-weight: 600;
     cursor: pointer; transition: all var(--transition);
     border: none; white-space: nowrap;
   }
   .btn-primary {
     background: var(--blue-500); color: #fff;
   }
-  .btn-primary:hover { background: #1d4ed8; box-shadow: 0 2px 8px rgba(37,99,235,0.3); }
+  .btn-primary:hover { background: #00256f; }
   .btn-outline {
     background: transparent; color: var(--slate-600);
     border: 1px solid var(--slate-200);
@@ -444,57 +339,29 @@ const globalCSS = `
     border: 1px solid currentColor;
   }
   .btn-danger-outline:hover { background: var(--red-100); }
-  .btn-sm { padding: 5px 10px; font-size: 11.5px; }
   .btn-icon { width: 32px; height: 32px; padding: 0; justify-content: center; }
 
   /* Search & Filter Bar */
   .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .search-input-wrap { position: relative; flex: 1; min-width: 220px; max-width: 320px; }
-  .search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--slate-400); font-size: 14px; pointer-events: none; }
+  .search-input-wrap { position: relative; flex: 1; min-width: 220px; max-width: 380px; }
+  .search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--slate-500); pointer-events: none; }
   .search-input {
-    width: 100%; padding: 7px 10px 7px 32px;
-    border: 1px solid var(--slate-200); border-radius: var(--radius-sm);
-    font-family: var(--font-main); font-size: 13px; color: var(--slate-700);
-    background: var(--slate-50); outline: none;
+    width: 100%; min-height: 44px; padding: 0 12px 0 38px;
+    border: 1px solid var(--slate-300); border-radius: var(--radius-sm);
+    font-family: var(--font-main); font-size: 14px; color: var(--slate-800);
+    background: #fff; outline: none;
     transition: border-color var(--transition), box-shadow var(--transition);
   }
   .search-input:focus { border-color: var(--blue-400); box-shadow: 0 0 0 3px rgba(37,99,235,0.1); background: #fff; }
-  .search-input::placeholder { color: var(--slate-400); }
+  .search-input::placeholder { color: var(--slate-500); }
 
   .filter-chip {
-    padding: 6px 12px; border-radius: 20px; font-size: 12px; font-weight: 500;
-    cursor: pointer; transition: all var(--transition); border: 1.5px solid transparent;
-    background: var(--slate-100); color: var(--slate-500); font-family: var(--font-main);
+    min-height: 40px; padding: 0 14px; border-radius: 20px; font-size: 14px; font-weight: 500; white-space: nowrap;
+    cursor: pointer; transition: all var(--transition); border: 1px solid var(--slate-300);
+    background: #fff; color: var(--slate-700); font-family: var(--font-main);
   }
   .filter-chip:hover { background: var(--slate-200); color: var(--slate-700); }
   .filter-chip.active { background: var(--navy-900); color: #fff; border-color: var(--navy-900); }
-
-  /* Pagination */
-  .pagination {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 14px 22px; border-top: 1px solid var(--slate-100);
-    background: var(--slate-50);
-  }
-  .pagination-info { font-size: 12px; color: var(--slate-400); }
-  .pagination-btns { display: flex; gap: 4px; }
-  .page-btn {
-    min-width: 30px; height: 30px; border-radius: var(--radius-sm);
-    border: 1px solid var(--slate-200); background: #fff; cursor: pointer;
-    font-size: 12px; color: var(--slate-500); font-family: var(--font-main);
-    display: flex; align-items: center; justify-content: center;
-    transition: all var(--transition);
-  }
-  .page-btn:hover:not(:disabled) { background: var(--slate-100); border-color: var(--slate-300); }
-  .page-btn.active { background: var(--navy-900); color: #fff; border-color: var(--navy-900); }
-  .page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-
-  /* Error Banner */
-  .error-banner {
-    background: var(--red-100); border: 1px solid #fecdd3;
-    border-radius: var(--radius-md); padding: 12px 16px;
-    display: flex; align-items: center; justify-content: space-between;
-    font-size: 13px; color: #9f1239; margin-bottom: 20px;
-  }
 
   /* Loading */
   @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
@@ -505,39 +372,7 @@ const globalCSS = `
     border-radius: var(--radius-sm);
   }
 
-  /* Footer */
-  .aastu-footer {
-    background: #fff; border-top: 1px solid var(--slate-200);
-    padding: 16px 28px;
-    display: flex; align-items: center; justify-content: space-between;
-    flex-wrap: wrap; gap: 8px;
-    font-size: 11.5px; color: var(--slate-400);
-    margin-top: auto;
-  }
-  .footer-left { display: flex; align-items: center; gap: 16px; }
-  .footer-right { display: flex; align-items: center; gap: 12px; }
-  .footer-divider { color: var(--slate-300); }
-  .footer-link { color: var(--slate-400); text-decoration: none; transition: color var(--transition); }
-  .footer-link:hover { color: var(--blue-500); }
-  .footer-version { 
-    font-family: var(--font-mono); font-size: 10px;
-    background: var(--slate-100); padding: 2px 6px; border-radius: 4px;
-    color: var(--slate-500);
-  }
-
-  /* Mono text */
-  .mono { font-family: var(--font-mono); font-size: 12px; background: var(--slate-100); padding: 3px 7px; border-radius: 4px; color: var(--slate-600); }
-
-  /* Avatar placeholder */
-  .student-avatar {
-    width: 30px; height: 30px; border-radius: 50%;
-    background: linear-gradient(135deg, var(--blue-300), var(--blue-500));
-    display: flex; align-items: center; justify-content: center;
-    font-size: 11px; font-weight: 700; color: #fff; flex-shrink: 0;
-  }
-  .student-info { display: flex; align-items: center; gap: 9px; }
-  .student-name { font-weight: 600; color: var(--slate-700); font-size: 13px; }
-  .student-id   { font-size: 11px; color: var(--slate-400); margin-top: 1px; }
+  .cell-strong { font-weight: 600; color: var(--slate-800); }
 
   /* Recharts custom */
   .recharts-tooltip-wrapper .recharts-default-tooltip {
@@ -548,19 +383,56 @@ const globalCSS = `
     font-size: 12px !important;
   }
 
-  /* Responsive */
-  @media (max-width: 768px) {
-    .aastu-sidebar { width: 64px !important; }
-    .sidebar-logo-text, .sidebar-item span, .sidebar-section-label { display: none; }
-    .aastu-topbar { left: 64px; }
-    .aastu-main { margin-left: 64px; padding: 16px; }
-    .stat-grid { grid-template-columns: repeat(2, 1fr); }
-    .card-header { flex-direction: column; align-items: flex-start; }
+  /* Tablets and phones: the sidebar becomes a drawer. */
+  @media (max-width: 1023px) {
+    .aastu-sidebar, .aastu-sidebar.collapsed {
+      width: min(280px, 84vw); z-index: 130; visibility: hidden; transform: translateX(-100%);
+      transition: transform .2s ease, visibility .2s;
+    }
+    .aastu-sidebar.is-open { visibility: visible; transform: none; }
+    .sidebar-backdrop.is-open { display: block; position: fixed; inset: 0; z-index: 120; background: rgba(6,13,31,.55); }
+    .sidebar-close, .topbar-menu { display: grid; }
+    .sidebar-collapse { display: none; }
+    .aastu-topbar, .aastu-topbar.sidebar-collapsed { left: 0; height: 58px; padding: 0 8px; }
+    .aastu-main, .aastu-main.sidebar-collapsed { margin-left: 0; padding: 76px 18px 24px; }
+    .topbar-title { font-size: 18px; }
+    .topbar-profile-name { display: none; }
+    .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  }
+
+  @media (max-width: 900px) {
+    .aastu-main, .aastu-main.sidebar-collapsed { padding: 72px 12px 20px; }
+    .topbar-notifications { position: fixed; top: 64px; left: 12px; right: 12px; width: auto; }
+    .stat-card { padding: 13px 15px; }
+    .stat-value { font-size: 24px; }
+    .card-header { padding: 14px 16px; }
+    .card-body { padding: 14px 10px; }
+    .admin-filters { padding: 14px 16px; }
+    .search-input-wrap { flex: 1 1 100%; max-width: none; }
+    .chip-row { flex-wrap: nowrap !important; overflow-x: auto; margin: 0 -16px; padding: 0 16px 4px; }
+    .chip-row > * { flex: 0 0 auto; }
+
+    /* Each table row becomes a card with its column names beside the values. */
+    table.data-table, table.data-table tbody { display: block; }
+    table.data-table thead { display: none; }
+    table.data-table tbody tr { display: block; padding: 13px 16px; border-bottom: 1px solid var(--slate-200); }
+    table.data-table td, body.admin-dense table.data-table td {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
+      padding: 3px 0; text-align: right; overflow-wrap: anywhere;
+    }
+    table.data-table td { max-width: none !important; }
+    table.data-table td[data-label]::before { content: attr(data-label); flex: 0 0 auto; color: var(--slate-600); text-align: left; }
+    table.data-table td.cell-main { display: block; padding-bottom: 6px; text-align: left; font-size: 16px; }
+    table.data-table td.cell-actions { display: block; padding-top: 8px; }
+    .student-table tbody tr { position: relative; }
+    .student-table td.cell-check { position: absolute; top: 22px; right: 16px; }
+    .student-table td.cell-check input { width: 22px; height: 22px; }
+    .student-table td.cell-main { padding-right: 44px; }
   }
 
   /* Fade-in */
   @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-  .fade-up { animation: fadeUp 0.25s ease forwards; }
+  .fade-up { animation: fadeUp 0.2s ease; }
 `
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
@@ -575,68 +447,49 @@ function GlobalStyles() {
   return null
 }
 
-function Sidebar({ activeTab, onTab, collapsed, onToggle }) {
-  const items = [
-    { id: 'overview',  label: 'Overview',      icon: '⊞' },
-    { id: 'students',  label: 'Students',       icon: '◎' },
-    { id: 'laptops',   label: 'Laptops',        icon: '▤' },
-    { id: 'lostStolen', label: 'Lost & Stolen', icon: '!' },
-    { id: 'logs',      label: 'Gate Logs',      icon: '▦' },
-    { id: 'analytics', label: 'Analytics',      icon: '▲' },
-  ]
-
+function Sidebar({ activeTab, onTab, collapsed, onToggle, open, onClose }) {
   return (
-    <aside className={`aastu-sidebar${collapsed ? ' collapsed' : ''}`}>
-      <div className="sidebar-logo">
-        <div className="sidebar-logo-mark">A</div>
-        {!collapsed && (
-          <div className="sidebar-logo-text">
-            <div className="sidebar-logo-title">AASTU Security Center</div>
-            <div className="sidebar-logo-sub">ICT & Campus Operations</div>
-          </div>
-        )}
-      </div>
+    <>
+      <div className={`sidebar-backdrop${open ? ' is-open' : ''}`} onClick={onClose} aria-hidden="true" />
+      <aside className={`aastu-sidebar${collapsed ? ' collapsed' : ''}${open ? ' is-open' : ''}`}>
+        <div className="sidebar-logo">
+          {(!collapsed || open) && (
+            <AASTULogo orientation="horizontal" showText={false} tone="onDark" className="logo-badge" />
+          )}
+          <button type="button" className="sidebar-close w-11 h-11 place-items-center rounded-lg" onClick={onClose} aria-label="Close menu">
+            <X size={22} />
+          </button>
+        </div>
 
-      <nav className="sidebar-nav">
-        {!collapsed && <div className="sidebar-section-label">Main Menu</div>}
-        {items.map(item => (
-          <div
-            key={item.id}
-            className={`sidebar-item${activeTab === item.id ? ' active' : ''}`}
-            onClick={() => onTab(item.id)}
-            title={collapsed ? item.label : undefined}
-          >
-            <span className="sidebar-icon">{item.icon}</span>
-            {!collapsed && <span>{item.label}</span>}
-          </div>
-        ))}
-        {!collapsed && <div className="sidebar-section-label" style={{ marginTop: 12 }}>System</div>}
-        {[
-          { id: 'reports',  label: 'Reports',  icon: '⊟' },
-          { id: 'settings', label: 'Settings', icon: '⊛' },
-        ].map(item => (
-          <div
-            key={item.id}
-            className={`sidebar-item${activeTab === item.id ? ' active' : ''}`}
-            onClick={() => onTab(item.id)}
-            title={collapsed ? item.label : undefined}
-          >
-            <span className="sidebar-icon">{item.icon}</span>
-            {!collapsed && <span>{item.label}</span>}
-          </div>
-        ))}
-      </nav>
+        <nav className="sidebar-nav" aria-label="Administration">
+          {TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className="sidebar-item"
+              aria-current={activeTab === tab.id ? 'page' : undefined}
+              aria-label={tab.label}
+              title={collapsed ? tab.label : undefined}
+              onClick={() => onTab(tab.id)}
+            >
+              <tab.Icon size={20} aria-hidden="true" />
+              {(!collapsed || open) && <span>{tab.label}</span>}
+            </button>
+          ))}
+        </nav>
 
-      <button className="sidebar-collapse-btn" onClick={onToggle} title={collapsed ? 'Expand' : 'Collapse'}>
-        <span className="sidebar-icon">{collapsed ? '→' : '←'}</span>
-        {!collapsed && <span>Collapse</span>}
-      </button>
-    </aside>
+        <div className="sidebar-collapse">
+          <button type="button" className="sidebar-item" onClick={onToggle} aria-label={collapsed ? 'Expand menu' : 'Collapse menu'}>
+            <PanelLeft size={20} aria-hidden="true" />
+            {!collapsed && <span>Collapse</span>}
+          </button>
+        </div>
+      </aside>
+    </>
   )
 }
 
-function Topbar({ user, onLogout, activeTab, collapsed, onChangePassword }) {
-  const tabLabels = { overview: 'Overview', students: 'Students', laptops: 'Laptops', lostStolen: 'Lost & Stolen', logs: 'Gate Logs', analytics: 'Analytics', reports: 'Reports', settings: 'Settings' }
+function Topbar({ user, onLogout, title, collapsed, onOpenMenu, onChangePassword }) {
   const initials = user?.name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'AD'
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
@@ -693,99 +546,58 @@ function Topbar({ user, onLogout, activeTab, collapsed, onChangePassword }) {
 
   return (
     <header className={`aastu-topbar${collapsed ? ' sidebar-collapsed' : ''}`}>
-      <div className="topbar-left">
-        <div className="topbar-breadcrumb">
-          <span>Dashboard</span>
-          <span style={{ color: '#cbd5e1' }}>/</span>
-          <strong>{tabLabels[activeTab] || activeTab}</strong>
-        </div>
+      <button type="button" className="topbar-menu w-11 h-11 place-items-center rounded-lg text-slate-700" onClick={onOpenMenu} aria-label="Open menu">
+        <Menu size={23} />
+      </button>
+      <h1 className="topbar-title truncate">{title}</h1>
+
+      <div ref={notificationsRef} className="relative">
+        <button
+          type="button"
+          className="ui-icon-btn"
+          onClick={toggleNotifications}
+          aria-expanded={notificationsOpen}
+          aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+        >
+          <Bell size={21} />
+          {unreadCount > 0 && <span className="topbar-badge" />}
+        </button>
+        {notificationsOpen && (
+          <div className="topbar-popover topbar-notifications">
+            <p className="px-4 py-3 border-b border-slate-200 font-bold">Notifications</p>
+            {notifications.length === 0 ? (
+              <p className="px-4 py-6 text-sm text-slate-600">No notifications yet.</p>
+            ) : notifications.map(n => (
+              <div key={n.id} className="px-4 py-3 border-b border-slate-100 text-sm">
+                <p className={`font-semibold ${n.type === 'LAPTOP_STOLEN' ? 'text-rose-800' : 'text-slate-900'}`}>{n.title}</p>
+                <p className="text-slate-600 break-words">{n.body}</p>
+                <p className="text-slate-500 mt-0.5">{formatDateTime(n.createdAt)}</p>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
-      <div className="topbar-right">
-        <div ref={notificationsRef} style={{ position: 'relative' }}>
-          <button className="topbar-btn" title="Notifications" style={{ fontSize: 18 }} onClick={toggleNotifications}>
-            🔔
-            {unreadCount > 0 && <span className="topbar-badge" />}
-          </button>
-          {notificationsOpen && (
-            <div style={{
-              position: 'absolute', top: 'calc(100% + 8px)', right: 0,
-              background: '#fff', border: '1px solid #e2e8f0',
-              borderRadius: 10, boxShadow: '0 8px 24px rgba(0,0,0,0.12)',
-              width: 340, maxHeight: 420, overflowY: 'auto', zIndex: 220,
-            }}>
-              <div style={{ padding: '12px 14px', borderBottom: '1px solid #f1f5f9', fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
-                Notifications
-              </div>
-              {notifications.length === 0 ? (
-                <div style={{ padding: 16, fontSize: 13, color: '#94a3b8' }}>No notifications yet.</div>
-              ) : notifications.map(n => (
-                <div key={n.id} style={{ padding: '12px 14px', borderBottom: '1px solid #f8fafc', background: n.isRead ? '#fff' : '#f8fafc' }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: n.type === 'LAPTOP_STOLEN' ? '#9f1239' : '#0f172a' }}>{n.title}</div>
-                  <div style={{ fontSize: 12, color: '#64748b', marginTop: 4, lineHeight: 1.35 }}>{n.body}</div>
-                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>{new Date(n.createdAt).toLocaleString()}</div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-        <button className="topbar-btn" title="Help" style={{ fontSize: 16 }}>?</button>
 
-        {/* Profile dropdown */}
-        <div ref={dropdownRef} style={{ position: 'relative' }}>
-          <button
-            className="topbar-profile"
-            onClick={() => setDropdownOpen(o => !o)}
-            style={{ cursor: 'pointer' }}
-          >
-            <div className="topbar-avatar">{initials}</div>
-            <div className="topbar-profile-info">
-              <div className="topbar-profile-name">{user?.name || 'Admin'}</div>
-              <div className="topbar-profile-role">System Admin</div>
+      <div ref={dropdownRef} className="relative">
+        <button type="button" className="topbar-profile" onClick={() => setDropdownOpen(o => !o)} aria-expanded={dropdownOpen} aria-label="Account">
+          <span className="topbar-avatar">{initials}</span>
+          <span className="topbar-profile-name">{user?.name || 'Admin'}</span>
+          <ChevronDown size={16} aria-hidden="true" />
+        </button>
+        {dropdownOpen && (
+          <div className="topbar-popover w-60 p-1.5">
+            <div className="px-3 py-2 text-sm">
+              <p className="font-semibold text-slate-900">{user?.name || 'Admin'}</p>
+              <p className="text-slate-600 break-all">{user?.email || 'Administrator'}</p>
             </div>
-            <span style={{ marginLeft: 6, fontSize: 10, color: '#94a3b8' }}>▼</span>
-          </button>
-
-          {dropdownOpen && (
-            <div style={{
-              position: 'absolute', top: 'calc(100% + 8px)', right: 0,
-              background: '#fff', border: '1px solid #e2e8f0',
-              borderRadius: 10, boxShadow: '0 8px 24px rgba(0,0,0,0.12)',
-              minWidth: 200, zIndex: 200, overflow: 'hidden',
-            }}>
-              <div style={{ padding: '12px 16px', borderBottom: '1px solid #f1f5f9' }}>
-                <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>{user?.name || 'Admin'}</div>
-                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{user?.email || 'System Administrator'}</div>
-              </div>
-              <button
-                onClick={() => { setDropdownOpen(false); onChangePassword() }}
-                style={{
-                  width: '100%', padding: '11px 16px', background: 'none', border: 'none',
-                  textAlign: 'left', cursor: 'pointer', fontSize: 13, color: '#334155',
-                  display: 'flex', alignItems: 'center', gap: 10,
-                  transition: 'background 0.15s',
-                }}
-                onMouseEnter={e => e.currentTarget.style.background = '#f8fafc'}
-                onMouseLeave={e => e.currentTarget.style.background = 'none'}
-              >
-                <span style={{ fontSize: 15 }}>🔑</span> Change Password
-              </button>
-              <div style={{ height: 1, background: '#f1f5f9' }} />
-              <button
-                onClick={() => { setDropdownOpen(false); onLogout() }}
-                style={{
-                  width: '100%', padding: '11px 16px', background: 'none', border: 'none',
-                  textAlign: 'left', cursor: 'pointer', fontSize: 13, color: '#ef4444',
-                  display: 'flex', alignItems: 'center', gap: 10,
-                  transition: 'background 0.15s',
-                }}
-                onMouseEnter={e => e.currentTarget.style.background = '#fff5f5'}
-                onMouseLeave={e => e.currentTarget.style.background = 'none'}
-              >
-                <span style={{ fontSize: 15 }}>⏻</span> Sign Out
-              </button>
-            </div>
-          )}
-        </div>
+            <button type="button" className="ui-btn w-full !justify-start text-slate-700 hover:bg-slate-100" onClick={() => { setDropdownOpen(false); onChangePassword() }}>
+              <KeyRound size={17} aria-hidden="true" /> Change password
+            </button>
+            <button type="button" className="ui-btn w-full !justify-start text-rose-700 hover:bg-rose-50" onClick={onLogout}>
+              <LogOut size={17} aria-hidden="true" /> Sign out
+            </button>
+          </div>
+        )}
       </div>
     </header>
   )
@@ -826,122 +638,64 @@ function ChangePasswordModal({ onClose }) {
   }
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      zIndex: 1000,
-    }}>
-      <div style={{
-        background: '#fff', borderRadius: 16, padding: '32px 28px',
-        width: '100%', maxWidth: 420, boxShadow: '0 24px 64px rgba(0,0,0,0.2)',
-        position: 'relative',
-      }}>
-        <button onClick={onClose} style={{
-          position: 'absolute', top: 16, right: 16,
-          background: 'none', border: 'none', fontSize: 20,
-          cursor: 'pointer', color: '#94a3b8', lineHeight: 1,
-        }}>✕</button>
-
-        <h2 style={{ margin: '0 0 6px', fontSize: 18, fontWeight: 700, color: '#0f172a' }}>Change Password</h2>
-        <p style={{ margin: '0 0 24px', fontSize: 13, color: '#64748b' }}>Update your admin account password</p>
-
-        {error && (
-          <div style={{ background: '#fff0f0', color: '#e53e3e', padding: '10px 14px', borderRadius: 8, marginBottom: 16, fontSize: 13, border: '1px solid #ffcdd2' }}>
-            {error}
+    <Modal title="Change password" onClose={onClose} busy={loading}>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {[
+          { id: 'current', label: 'Current password', value: currentPassword, setter: setCurrentPassword, autoComplete: 'current-password' },
+          { id: 'new', label: 'New password', value: newPassword, setter: setNewPassword, autoComplete: 'new-password' },
+          { id: 'confirm', label: 'Repeat new password', value: confirmPassword, setter: setConfirmPassword, autoComplete: 'new-password' },
+        ].map(({ id, label, value, setter, autoComplete }) => (
+          <div key={id}>
+            <label htmlFor={`password-${id}`} className="ui-label">{label}</label>
+            <input
+              id={`password-${id}`}
+              type="password"
+              value={value}
+              onChange={e => setter(e.target.value)}
+              autoComplete={autoComplete}
+              required
+              className="ui-input"
+            />
           </div>
-        )}
-        {success && (
-          <div style={{ background: '#f0fff4', color: '#276749', padding: '10px 14px', borderRadius: 8, marginBottom: 16, fontSize: 13, border: '1px solid #c6f6d5' }}>
-            {success}
-          </div>
-        )}
+        ))}
+        {error && <Alert>{error}</Alert>}
+        {success && <Alert tone="success">{success}</Alert>}
+        <div className="grid grid-cols-2 gap-2.5">
+          <button type="button" className="ui-btn ui-btn-plain" onClick={onClose} disabled={loading}>{success ? 'Close' : 'Cancel'}</button>
+          <button type="submit" className="ui-btn ui-btn-primary" disabled={loading}>{loading ? 'Saving…' : 'Save password'}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
 
-        <form onSubmit={handleSubmit}>
-          {[
-            { label: 'Current Password', value: currentPassword, setter: setCurrentPassword },
-            { label: 'New Password', value: newPassword, setter: setNewPassword },
-            { label: 'Confirm New Password', value: confirmPassword, setter: setConfirmPassword },
-          ].map(({ label, value, setter }) => (
-            <div key={label} style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 600, color: '#334155' }}>{label}</label>
-              <input
-                type="password"
-                value={value}
-                onChange={e => setter(e.target.value)}
-                required
-                style={{
-                  width: '100%', padding: '10px 14px', borderRadius: 8,
-                  border: '1.5px solid #e2e8f0', fontSize: 14, outline: 'none',
-                  boxSizing: 'border-box', fontFamily: 'inherit',
-                  transition: 'border-color 0.2s',
-                }}
-                onFocus={e => e.target.style.borderColor = '#3b82f6'}
-                onBlur={e => e.target.style.borderColor = '#e2e8f0'}
-              />
-            </div>
-          ))}
-
-          <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
-            <button type="button" onClick={onClose} style={{
-              flex: 1, padding: '10px', borderRadius: 8, border: '1.5px solid #e2e8f0',
-              background: 'transparent', color: '#64748b', fontSize: 14, fontWeight: 600,
-              cursor: 'pointer', fontFamily: 'inherit',
-            }}>
-              Cancel
-            </button>
-            <button type="submit" disabled={loading} style={{
-              flex: 1, padding: '10px', borderRadius: 8, border: 'none',
-              background: loading ? '#93c5fd' : '#2563eb', color: '#fff',
-              fontSize: 14, fontWeight: 600, cursor: loading ? 'not-allowed' : 'pointer',
-              fontFamily: 'inherit',
-            }}>
-              {loading ? 'Saving…' : 'Save Password'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+function StatGrid({ items }) {
+  return (
+    <dl className="stat-grid">
+      {items.map(({ label, value }) => (
+        <div key={label} className="stat-card">
+          <dt className="stat-label">{label}</dt>
+          <dd className="stat-value">{value.toLocaleString()}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 
 function StatCards({ laptops, logs }) {
-  const stats = useMemo(() => ({
-    totalLaptops: laptops.length,
-    onCampus:     laptops.filter(l => l.is_in_campus).length,
-    totalScans:   logs.length,
-    scansToday:   logs.filter(l => new Date(l.scanned_at).toISOString().split('T')[0] === todayISO()).length,
-  }), [laptops, logs])
+  const items = useMemo(() => [
+    { label: 'Registered laptops', value: laptops.length },
+    { label: 'On campus now', value: laptops.filter(l => l.is_in_campus).length },
+    { label: 'Gate scans today', value: logs.filter(l => isToday(l.scanned_at)).length },
+    { label: 'Gate scans in total', value: logs.length },
+  ], [laptops, logs])
 
-  const cards = [
-    { label: 'Registered Laptops', value: stats.totalLaptops, icon: '💻', color: '#2563eb', bg: '#dbeafe', delta: null },
-    { label: 'On Campus Now',      value: stats.onCampus,     icon: '🏛️', color: '#10b981', bg: '#d1fae5', delta: 'Active' },
-    { label: 'Total Gate Scans',   value: stats.totalScans,   icon: '🔍', color: '#6366f1', bg: '#e0e7ff', delta: 'All Time' },
-    { label: 'Scans Today',        value: stats.scansToday,   icon: '📅', color: '#f59e0b', bg: '#fef3c7', delta: 'Today' },
-  ]
-
-  return (
-    <div className="stat-grid">
-      {cards.map((c, i) => (
-        <div
-          key={c.label}
-          className="stat-card fade-up"
-          style={{ '--stat-color': c.color, '--stat-bg': c.bg, animationDelay: `${i * 60}ms` }}
-        >
-          <div className="stat-icon">{c.icon}</div>
-          <div className="stat-body">
-            <div className="stat-value">{c.value.toLocaleString()}</div>
-            <div className="stat-label">{c.label}</div>
-            {c.delta && <div className="stat-delta neutral">— {c.delta}</div>}
-          </div>
-        </div>
-      ))}
-    </div>
-  )
+  return <StatGrid items={items} />
 }
 
 // ─── Overview Tab ─────────────────────────────────────────────────────────────
 
-const CHART_COLORS = { primary: '#2563eb', secondary: '#10b981', accent: '#6366f1', warm: '#f59e0b' }
+const CHART_COLORS = { primary: '#0033A0', secondary: '#0033A0', accent: '#0033A0', warm: '#0033A0' }
 
 function CustomTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null
@@ -949,7 +703,7 @@ function CustomTooltip({ active, payload, label }) {
     <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 12px', fontSize: 12, boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
       <p style={{ fontWeight: 600, color: '#334155', marginBottom: 3 }}>{label}</p>
       {payload.map(p => (
-        <p key={p.dataKey} style={{ color: p.color }}>{p.dataKey}: <strong>{p.value}</strong></p>
+        <p key={p.dataKey}>{p.dataKey === 'count' ? 'Laptops' : 'Scans'}: <strong>{p.value}</strong></p>
       ))}
     </div>
   )
@@ -962,17 +716,14 @@ function OverviewTab({ chartData }) {
     <div className="fade-up">
       <div className="content-card" style={{ marginBottom: 20 }}>
         <div className="card-header">
-          <div className="card-header-left">
-            <div className="card-icon">📈</div>
-            <div>
-              <div className="card-title">Scan Activity — Last 24 Hours</div>
-              <div className="card-subtitle">Hourly gate scan volume</div>
-            </div>
+          <div>
+              <h2 className="card-title">Gate scans, last 24 hours</h2>
+              <div className="card-subtitle">By hour, up to now</div>
           </div>
         </div>
         <div className="card-body">
           <ResponsiveContainer width="100%" height={260}>
-            <AreaChart data={hourly} margin={{ top: 4, right: 4, bottom: 0, left: -10 }}>
+            <AreaChart data={hourly} margin={{ top: 4, right: 4, bottom: 0, left: -22 }}>
               <defs>
                 <linearGradient id="scanGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="10%" stopColor={CHART_COLORS.primary} stopOpacity={0.15} />
@@ -980,8 +731,8 @@ function OverviewTab({ chartData }) {
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-              <XAxis dataKey="hour" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+              <XAxis dataKey="hour" tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
               <Tooltip content={<CustomTooltip />} />
               <Area type="monotone" dataKey="scans" stroke={CHART_COLORS.primary} strokeWidth={2} fill="url(#scanGrad)" dot={false} activeDot={{ r: 4, fill: CHART_COLORS.primary }} />
             </AreaChart>
@@ -992,20 +743,17 @@ function OverviewTab({ chartData }) {
       <div className="chart-grid-2">
         <div className="content-card">
           <div className="card-header">
-            <div className="card-header-left">
-              <div className="card-icon">📊</div>
-              <div>
-                <div className="card-title">Daily Pattern — Last 7 Days</div>
-                <div className="card-subtitle">Scans by day of week</div>
-              </div>
+            <div>
+                <h2 className="card-title">Gate scans, last 7 days</h2>
+                <div className="card-subtitle">By day</div>
             </div>
           </div>
           <div className="card-body">
             <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={daily} margin={{ top: 4, right: 4, bottom: 0, left: -10 }}>
+              <BarChart data={daily} margin={{ top: 4, right: 4, bottom: 0, left: -22 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                <XAxis dataKey="day" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                <XAxis dataKey="day" tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
                 <Tooltip content={<CustomTooltip />} />
                 <Bar dataKey="scans" fill={CHART_COLORS.accent} radius={[4, 4, 0, 0]} maxBarSize={36} />
               </BarChart>
@@ -1015,26 +763,23 @@ function OverviewTab({ chartData }) {
 
         <div className="content-card">
           <div className="card-header">
-            <div className="card-header-left">
-              <div className="card-icon">🍩</div>
-              <div>
-                <div className="card-title">Campus Presence</div>
-                <div className="card-subtitle">On Campus vs Off Campus</div>
-              </div>
+            <div>
+                <h2 className="card-title">Campus Presence</h2>
+                <div className="card-subtitle">Laptops on and off campus</div>
             </div>
           </div>
           <div className="card-body" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <ResponsiveContainer width="100%" height={220}>
               <PieChart>
                 <Pie data={statusDistribution} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={3} dataKey="value"
-                  label={({ percent }) => `${(percent * 100).toFixed(0)}%`} labelLine={false}
+                  label={({ value }) => (value > 0 ? value : '')} labelLine={false}
                 >
                   {statusDistribution.map((entry, i) => (
                     <Cell key={i} fill={entry.color} />
                   ))}
                 </Pie>
                 <Tooltip formatter={(value, name) => [value, name]} />
-                <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
+                <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 14 }} />
               </PieChart>
             </ResponsiveContainer>
           </div>
@@ -1044,20 +789,17 @@ function OverviewTab({ chartData }) {
       <div className="chart-grid-2" style={{ marginTop: 20 }}>
         <div className="content-card">
           <div className="card-header">
-            <div className="card-header-left">
-              <div className="card-icon">📉</div>
-              <div>
-                <div className="card-title">Weekly Trend</div>
-                <div className="card-subtitle">Last 4 weeks</div>
-              </div>
+            <div>
+                <h2 className="card-title">Gate scans, last 4 weeks</h2>
+                <div className="card-subtitle">By week</div>
             </div>
           </div>
           <div className="card-body">
             <ResponsiveContainer width="100%" height={220}>
-              <LineChart data={weekly} margin={{ top: 4, right: 4, bottom: 0, left: -10 }}>
+              <LineChart data={weekly} margin={{ top: 4, right: 4, bottom: 0, left: -22 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                <XAxis dataKey="week" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                <XAxis dataKey="week" tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
                 <Tooltip content={<CustomTooltip />} />
                 <Line type="monotone" dataKey="scans" stroke={CHART_COLORS.warm} strokeWidth={2.5} dot={{ r: 5, fill: CHART_COLORS.warm, strokeWidth: 0 }} activeDot={{ r: 6 }} />
               </LineChart>
@@ -1067,20 +809,17 @@ function OverviewTab({ chartData }) {
 
         <div className="content-card">
           <div className="card-header">
-            <div className="card-header-left">
-              <div className="card-icon">🏆</div>
-              <div>
-                <div className="card-title">Top Registered Students</div>
-                <div className="card-subtitle">By number of laptops</div>
-              </div>
+            <div>
+                <h2 className="card-title">Students with the most laptops</h2>
+                <div className="card-subtitle">Number of registered laptops</div>
             </div>
           </div>
           <div className="card-body">
             <ResponsiveContainer width="100%" height={220}>
               <BarChart data={topStudents} layout="vertical" margin={{ top: 4, right: 20, bottom: 0, left: 10 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" horizontal={false} />
-                <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                <YAxis type="category" dataKey="name" width={100} tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                <XAxis type="number" allowDecimals={false} tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
+                <YAxis type="category" dataKey="name" width={100} tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
                 <Tooltip content={<CustomTooltip />} />
                 <Bar dataKey="count" fill={CHART_COLORS.secondary} radius={[0, 4, 4, 0]} maxBarSize={22} />
               </BarChart>
@@ -1097,11 +836,11 @@ function OverviewTab({ chartData }) {
 // ─── Time Range Filter ────────────────────────────────────────────────────────
 
 const TIME_PRESETS = [
-  { id: 'ALL',   label: 'All Time' },
+  { id: 'ALL',   label: 'Any time' },
   { id: 'TODAY', label: 'Today' },
-  { id: '7D',    label: 'Last 7 Days' },
-  { id: '30D',   label: 'Last 30 Days' },
-  { id: 'CUSTOM', label: 'Custom Range' },
+  { id: '7D',    label: 'Last 7 days' },
+  { id: '30D',   label: 'Last 30 days' },
+  { id: 'CUSTOM', label: 'Choose dates' },
 ]
 
 function getPresetRange(preset) {
@@ -1117,7 +856,7 @@ function getPresetRange(preset) {
 
 function TimeRangeFilter({ preset, onPreset, dateFrom, dateTo, onDateFrom, onDateTo }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+    <div className="filter-bar chip-row">
       {TIME_PRESETS.map(p => (
         <button
           key={p.id}
@@ -1131,13 +870,15 @@ function TimeRangeFilter({ preset, onPreset, dateFrom, dateTo, onDateFrom, onDat
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <input
             type="date"
+            aria-label="From date"
             value={dateFrom}
             onChange={e => onDateFrom(e.target.value)}
             style={dateInputStyle}
           />
-          <span style={{ fontSize: 12, color: '#94a3b8' }}>→</span>
+          <span>to</span>
           <input
             type="date"
+            aria-label="To date"
             value={dateTo}
             onChange={e => onDateTo(e.target.value)}
             style={dateInputStyle}
@@ -1149,8 +890,8 @@ function TimeRangeFilter({ preset, onPreset, dateFrom, dateTo, onDateFrom, onDat
 }
 
 const dateInputStyle = {
-  padding: '5px 10px', borderRadius: 6, border: '1.5px solid #e2e8f0',
-  fontSize: 12, color: '#334155', fontFamily: 'inherit', outline: 'none',
+  minHeight: 40, padding: '0 10px', borderRadius: 8, border: '1px solid #cbd5e1',
+  fontSize: 14, color: '#334155', fontFamily: 'inherit', outline: 'none',
   cursor: 'pointer',
 }
 
@@ -1200,32 +941,31 @@ function LaptopsTab({ laptops, onExport }) {
   return (
     <div className="content-card fade-up">
       <div className="card-header">
-        <div className="card-header-left">
-          <div className="card-icon">💻</div>
-          <div>
-            <div className="card-title">Registered Laptops</div>
+        <div>
+            <h2 className="card-title">Registered Laptops</h2>
             <div className="card-subtitle">{filtered.length} of {laptops.length} devices shown</div>
-          </div>
         </div>
         <div className="card-actions">
-          <button className="btn btn-outline btn-sm" onClick={onExport}>⬇ Export CSV</button>
+          <button className="btn btn-outline" onClick={onExport}>Export CSV</button>
         </div>
       </div>
 
       {/* Filters row */}
-      <div style={{ padding: '12px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="admin-filters">
         <div className="filter-bar">
           <div className="search-input-wrap">
-            <span className="search-icon">🔍</span>
-            <input className="search-input" placeholder="Search owner, brand, serial…" value={search}
+            <Search size={17} className="search-icon" aria-hidden="true" />
+            <input className="search-input" type="search" aria-label="Search" placeholder="Owner, ID, brand or serial" value={search}
               onChange={e => { setSearch(e.target.value); resetPage() }} />
           </div>
+          <div className="filter-bar chip-row">
           {['ALL', 'ON', 'OFF'].map(v => (
             <button key={v} className={`filter-chip${statusFilter === v ? ' active' : ''}`}
               onClick={() => { setStatusFilter(v); resetPage() }}>
-              {v === 'ALL' ? 'All Status' : v === 'ON' ? '🟢 On Campus' : '🔴 Off Campus'}
+              {v === 'ALL' ? 'All laptops' : v === 'ON' ? 'On campus' : 'Off campus'}
             </button>
           ))}
+          </div>
         </div>
         <TimeRangeFilter
           preset={timePreset} onPreset={v => { setTimePreset(v); resetPage() }}
@@ -1236,8 +976,8 @@ function LaptopsTab({ laptops, onExport }) {
       </div>
 
       {filtered.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '52px 0', color: '#94a3b8', fontSize: 14 }}>
-          {search ? '🔍 No laptops match your search.' : '💻 No laptops registered yet.'}
+        <div className="admin-empty">
+          {search ? 'No laptops match your search.' : 'No laptops registered yet.'}
         </div>
       ) : (
         <>
@@ -1245,51 +985,44 @@ function LaptopsTab({ laptops, onExport }) {
             <table className="data-table">
               <thead>
                 <tr>
-                  {['Owner', 'Student ID', 'Brand', 'Model', 'Serial Number', 'Campus', 'Security', 'Registered'].map(h => (
+                  {['Owner', 'Student ID', 'Laptop', 'Serial', 'Campus', 'Security', 'Registered'].map(h => (
                     <th key={h}>{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {paginated.map(laptop => {
-                  const initials = laptop.owner_name?.split(' ').map(w => w[0]).join('').slice(0,2).toUpperCase() || '?'
-                  return (
-                    <tr key={laptop.id}>
-                      <td>
-                        <div className="student-info">
-                          <div className="student-avatar" style={{ background: `hsl(${laptop.id * 47 % 360}, 60%, 55%)` }}>{initials}</div>
-                          <span className="student-name">{laptop.owner_name}</span>
-                        </div>
-                      </td>
-                      <td><span className="mono">{laptop.student_id || '—'}</span></td>
-                      <td style={{ fontWeight: 500 }}>{laptop.brand}</td>
-                      <td style={{ color: '#64748b' }}>{laptop.model}</td>
-                      <td><span className="mono">{laptop.serial_number}</span></td>
-                      <td>
-                        {laptop.is_in_campus
-                          ? <span className="badge badge-green"><span className="badge-dot" style={{ background: '#10b981' }} />On Campus</span>
-                          : <span className="badge badge-red"><span className="badge-dot"   style={{ background: '#f43f5e' }} />Off Campus</span>
-                        }
-                      </td>
-                      <td><span className={securityBadgeClass(laptop.security_status || 'ACTIVE')}>{laptop.security_status || 'ACTIVE'}</span></td>
-                      <td style={{ color: '#64748b', fontSize: 12 }}>{new Date(laptop.registered_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
-                    </tr>
-                  )
-                })}
+                {paginated.map(laptop => (
+                  <tr key={laptop.id}>
+                    <td className="cell-main cell-strong">{laptop.owner_name}</td>
+                    <td data-label="Student ID">{laptop.student_id || '—'}</td>
+                    <td data-label="Laptop">{laptop.brand} {laptop.model}</td>
+                    <td data-label="Serial">{laptop.serial_number}</td>
+                    <td data-label="Campus">
+                      <span className={`badge ${laptop.is_in_campus ? 'badge-blue' : 'badge-slate'}`}>
+                        {laptop.is_in_campus ? 'On campus' : 'Off campus'}
+                      </span>
+                    </td>
+                    <td data-label="Security"><SecurityBadge status={laptop.security_status} /></td>
+                    <td data-label="Registered">{formatDate(laptop.registered_at)}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
-          <PaginationBar page={page} totalPages={totalPages} total={filtered.length} onPage={setPage} />
+          <Pagination page={page} totalPages={totalPages} total={filtered.length} pageSize={PAGE_SIZE} onPage={setPage} />
         </>
       )}
     </div>
   )
 }
 
-function securityBadgeClass(status) {
-  if (status === 'STOLEN') return 'badge badge-red'
-  if (status === 'LOST') return 'badge badge-yellow'
-  return 'badge badge-green'
+const formatDate = (value) =>
+  value ? new Date(value).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'
+
+function SecurityBadge({ status }) {
+  if (status === 'STOLEN') return <span className="badge badge-red">Stolen</span>
+  if (status === 'LOST') return <span className="badge badge-amber">Lost</span>
+  return <span className="badge badge-green">No report</span>
 }
 
 function LostStolenReportsTab({ reports, onRecovered }) {
@@ -1298,8 +1031,7 @@ function LostStolenReportsTab({ reports, onRecovered }) {
   const [timePreset, setTimePreset] = useState('ALL')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
-  const [recoveringId, setRecoveringId] = useState(null)
-  const [error, setError] = useState('')
+  const [recovering, setRecovering] = useState(null)
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase()
@@ -1317,48 +1049,30 @@ function LostStolenReportsTab({ reports, onRecovered }) {
     })
   }, [reports, search, statusFilter, timePreset, dateFrom, dateTo])
 
-  const recover = async (report) => {
-    const note = window.prompt(`Recovery note for ${report.brand} ${report.model}`)
-    if (note === null) return
-    setRecoveringId(report.id)
-    setError('')
-    try {
-      await API.post(`/laptops/${report.id}/recover`, { note: note.trim() })
-      onRecovered()
-    } catch (err) {
-      setError(err.response?.data?.message || 'Failed to recover laptop')
-    } finally {
-      setRecoveringId(null)
-    }
-  }
-
   return (
     <div className="content-card fade-up">
       <div className="card-header">
-        <div className="card-header-left">
-          <div className="card-icon">!</div>
-          <div>
-            <div className="card-title">Lost & Stolen Reports</div>
+        <div>
+            <h2 className="card-title">Lost & Stolen Reports</h2>
             <div className="card-subtitle">{filtered.length} of {reports.length} reports shown</div>
-          </div>
         </div>
       </div>
 
-      {error && <div className="error-banner" style={{ margin: 16 }}>{error}</div>}
-
-      <div style={{ padding: '12px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="admin-filters">
         <div className="filter-bar">
           <div className="search-input-wrap">
-            <span className="search-icon">🔍</span>
-            <input className="search-input" placeholder="Search owner, ID, serial, reason…" value={search}
+            <Search size={17} className="search-icon" aria-hidden="true" />
+            <input className="search-input" type="search" aria-label="Search" placeholder="Owner, ID, serial or reason" value={search}
               onChange={e => setSearch(e.target.value)} />
           </div>
+          <div className="filter-bar chip-row">
           {['ALL', 'LOST', 'STOLEN', 'ACTIVE'].map(v => (
             <button key={v} className={`filter-chip${statusFilter === v ? ' active' : ''}`}
               onClick={() => setStatusFilter(v)}>
-              {v === 'ALL' ? 'All Reports' : v}
+              {{ ALL: 'All reports', LOST: 'Lost', STOLEN: 'Stolen', ACTIVE: 'Recovered' }[v]}
             </button>
           ))}
+          </div>
         </div>
         <TimeRangeFilter
           preset={timePreset}
@@ -1371,7 +1085,7 @@ function LostStolenReportsTab({ reports, onRecovered }) {
       </div>
 
       {filtered.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '52px 0', color: '#94a3b8', fontSize: 14 }}>
+        <div className="admin-empty">
           No lost or stolen reports match this view.
         </div>
       ) : (
@@ -1379,26 +1093,28 @@ function LostStolenReportsTab({ reports, onRecovered }) {
           <table className="data-table">
             <thead>
               <tr>
-                {['Status', 'Owner', 'Student ID', 'Laptop', 'Serial', 'Reason', 'Reported', 'Recovered', 'Action'].map(h => <th key={h}>{h}</th>)}
+                {['Laptop', 'Status', 'Owner', 'Student ID', 'Serial', 'Reason', 'Reported', 'Recovered', ''].map(h => <th key={h}>{h}</th>)}
               </tr>
             </thead>
             <tbody>
               {filtered.map(report => (
                 <tr key={report.id}>
-                  <td><span className={securityBadgeClass(report.security_status)}>{report.security_status}</span></td>
-                  <td>{report.owner_name}</td>
-                  <td><span className="mono">{report.student_id || '—'}</span></td>
-                  <td>{report.brand} {report.model}</td>
-                  <td><span className="mono">{report.serial_number}</span></td>
-                  <td style={{ maxWidth: 260, whiteSpace: 'normal', color: '#64748b' }}>{report.report_reason || '—'}</td>
-                  <td style={{ fontSize: 12, color: '#64748b' }}>{report.reported_at ? new Date(report.reported_at).toLocaleString() : '—'}</td>
-                  <td style={{ fontSize: 12, color: '#64748b' }}>{report.recovered_at ? new Date(report.recovered_at).toLocaleString() : '—'}</td>
-                  <td>
-                    {report.security_status === 'ACTIVE' ? (
-                      <span className="badge badge-green">Recovered</span>
-                    ) : (
-                      <button className="btn btn-sm btn-outline" disabled={recoveringId === report.id} onClick={() => recover(report)}>
-                        {recoveringId === report.id ? 'Saving…' : 'Mark Active'}
+                  <td className="cell-main cell-strong">{report.brand} {report.model}</td>
+                  <td data-label="Status">
+                    {report.security_status === 'ACTIVE'
+                      ? <span className="badge badge-green">Recovered</span>
+                      : <SecurityBadge status={report.security_status} />}
+                  </td>
+                  <td data-label="Owner">{report.owner_name}</td>
+                  <td data-label="Student ID">{report.student_id || '—'}</td>
+                  <td data-label="Serial">{report.serial_number}</td>
+                  <td data-label="Reason" style={{ maxWidth: 260 }}>{report.report_reason || '—'}</td>
+                  <td data-label="Reported">{report.reported_at ? formatDateTime(report.reported_at) : '—'}</td>
+                  <td data-label="Recovered">{report.recovered_at ? formatDateTime(report.recovered_at) : '—'}</td>
+                  <td className="cell-actions">
+                    {report.security_status !== 'ACTIVE' && (
+                      <button type="button" className="ui-btn ui-btn-plain w-full" onClick={() => setRecovering(report)}>
+                        Mark recovered
                       </button>
                     )}
                   </td>
@@ -1408,11 +1124,75 @@ function LostStolenReportsTab({ reports, onRecovered }) {
           </table>
         </div>
       )}
+
+      {recovering && (
+        <RecoverModal
+          report={recovering}
+          onClose={() => setRecovering(null)}
+          onRecovered={() => { setRecovering(null); onRecovered() }}
+        />
+      )}
     </div>
   )
 }
 
+function RecoverModal({ report, onClose, onRecovered }) {
+  const [note, setNote] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    setSaving(true)
+    setError('')
+    try {
+      await API.post(`/laptops/${report.id}/recover`, { note: note.trim() })
+      onRecovered()
+    } catch (err) {
+      setError(err.response?.data?.message || 'The laptop could not be marked as recovered.')
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Modal title="Mark as recovered" onClose={onClose} busy={saving}>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <p className="text-slate-700">
+          The {report.brand} {report.model} of {report.owner_name} can use the gate again.
+        </p>
+        <div>
+          <label htmlFor="recover-note" className="ui-label">Note for the record</label>
+          <textarea id="recover-note" className="ui-input py-2.5" rows={3} value={note} onChange={e => setNote(e.target.value)} />
+        </div>
+        {error && <Alert>{error}</Alert>}
+        <div className="grid grid-cols-2 gap-2.5">
+          <button type="button" className="ui-btn ui-btn-plain" onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="submit" className="ui-btn ui-btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Mark recovered'}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 // ─── Logs Tab ─────────────────────────────────────────────────────────────────
+
+const LOG_EVENTS = {
+  ENTRY: { label: 'Entry', badge: 'badge-blue' },
+  EXIT: { label: 'Exit', badge: 'badge-amber' },
+  DENIED: { label: 'Denied', badge: 'badge-red' },
+}
+
+function logEvent(log) {
+  if (LOG_EVENTS[log.action]) return log.action
+  return log.scan_type === 'IN' ? 'ENTRY' : 'EXIT'
+}
+
+/** Guest and student records keep the owner and device in different fields. */
+function logDevice(log) {
+  return log.type === 'guest'
+    ? { owner: log.guest_name, brand: log.guest_brand, serial: log.guest_serial }
+    : { owner: log.owner_name, brand: log.brand, serial: log.serial_number }
+}
 
 function LogsTab({ logs }) {
   const [search, setSearch] = useState('')
@@ -1426,8 +1206,8 @@ function LogsTab({ logs }) {
     const q = search.toLowerCase()
     const timeFiltered = applyTimeFilter(logs, 'scanned_at', timePreset, dateFrom, dateTo)
     return timeFiltered.filter(l => {
-      const matchType   = filter === 'ALL' || l.scan_type === filter
-      const matchSearch = !q || l.brand?.toLowerCase().includes(q) || l.serial_number?.toLowerCase().includes(q) || l.scanned_by_name?.toLowerCase().includes(q)
+      const matchType   = filter === 'ALL' || logEvent(l) === filter
+      const matchSearch = !q || [...Object.values(logDevice(l)), l.scanned_by_name].some(value => value?.toLowerCase().includes(q))
       return matchType && matchSearch
     })
   }, [logs, search, filter, timePreset, dateFrom, dateTo])
@@ -1440,29 +1220,28 @@ function LogsTab({ logs }) {
   return (
     <div className="content-card fade-up">
       <div className="card-header">
-        <div className="card-header-left">
-          <div className="card-icon">📋</div>
-          <div>
-            <div className="card-title">Gate Scan History</div>
+        <div>
+            <h2 className="card-title">Gate Scan History</h2>
             <div className="card-subtitle">{filtered.length} of {logs.length} scan events shown</div>
-          </div>
         </div>
       </div>
 
       {/* Filters row */}
-      <div style={{ padding: '12px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="admin-filters">
         <div className="filter-bar">
           <div className="search-input-wrap">
-            <span className="search-icon">🔍</span>
-            <input className="search-input" placeholder="Search brand, serial, guard…" value={search}
+            <Search size={17} className="search-icon" aria-hidden="true" />
+            <input className="search-input" type="search" aria-label="Search" placeholder="Owner, device, serial or guard" value={search}
               onChange={e => { setSearch(e.target.value); resetPage() }} />
           </div>
-          {['ALL', 'IN', 'OUT'].map(v => (
+          <div className="filter-bar chip-row">
+          {['ALL', 'ENTRY', 'EXIT', 'DENIED'].map(v => (
             <button key={v} className={`filter-chip${filter === v ? ' active' : ''}`}
               onClick={() => { setFilter(v); resetPage() }}>
-              {v === 'ALL' ? 'All Events' : v === 'IN' ? '🔵 Entry' : '🟡 Exit'}
+              {v === 'ALL' ? 'All events' : LOG_EVENTS[v].label}
             </button>
           ))}
+          </div>
         </div>
         <TimeRangeFilter
           preset={timePreset} onPreset={v => { setTimePreset(v); resetPage() }}
@@ -1473,8 +1252,8 @@ function LogsTab({ logs }) {
       </div>
 
       {filtered.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '52px 0', color: '#94a3b8', fontSize: 14 }}>
-          {search || filter !== 'ALL' ? '🔍 No records match your filter.' : '📋 No scan events yet.'}
+        <div className="admin-empty">
+          {search || filter !== 'ALL' ? 'No records match your filter.' : 'No scan events yet.'}
         </div>
       ) : (
         <>
@@ -1482,48 +1261,33 @@ function LogsTab({ logs }) {
             <table className="data-table">
               <thead>
                 <tr>
-                  {['Date & Time', 'Brand', 'Serial Number', 'Event', 'Guard / Officer', 'Gate'].map(h => (
+                  {['Owner', 'Event', 'Time', 'Device', 'Serial', 'Guard'].map(h => (
                     <th key={h}>{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {paginated.map(log => {
-                  const dt = new Date(log.scanned_at)
+                  const device = logDevice(log)
                   return (
                     <tr key={log.id}>
-                      <td>
-                        <div style={{ fontWeight: 500, fontSize: 13, color: '#334155' }}>
-                          {dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
-                        </div>
-                        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 1, fontFamily: 'var(--font-mono)' }}>
-                          {dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                        </div>
+                      <td className="cell-main cell-strong">
+                        {device.owner || '—'}{log.type === 'guest' ? ' (guest)' : ''}
                       </td>
-                      <td style={{ fontWeight: 500 }}>{log.brand}</td>
-                      <td><span className="mono">{log.serial_number}</span></td>
-                      <td>
-                        {log.scan_type === 'IN'
-                          ? <span className="badge badge-blue"><span className="badge-dot" style={{ background: '#3b82f6' }} />Entry</span>
-                          : <span className="badge badge-amber"><span className="badge-dot" style={{ background: '#f59e0b' }} />Exit</span>
-                        }
+                      <td data-label="Event">
+                        <span className={`badge ${LOG_EVENTS[logEvent(log)].badge}`}>{LOG_EVENTS[logEvent(log)].label}</span>
                       </td>
-                      <td>
-                        <div className="student-info">
-                          <div className="student-avatar" style={{ width: 26, height: 26, fontSize: 10, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)' }}>
-                            {log.scanned_by_name?.[0]?.toUpperCase() || 'G'}
-                          </div>
-                          <span style={{ fontSize: 13, color: '#475569', fontWeight: 500 }}>{log.scanned_by_name}</span>
-                        </div>
-                      </td>
-                      <td><span className="badge badge-slate">Main Gate</span></td>
+                      <td data-label="Time">{formatDateTime(log.scanned_at)}</td>
+                      <td data-label="Device">{device.brand || '—'}</td>
+                      <td data-label="Serial">{device.serial || '—'}</td>
+                      <td data-label="Guard">{log.scanned_by_name || '—'}</td>
                     </tr>
                   )
                 })}
               </tbody>
             </table>
           </div>
-          <PaginationBar page={page} totalPages={totalPages} total={filtered.length} onPage={setPage} />
+          <Pagination page={page} totalPages={totalPages} total={filtered.length} pageSize={PAGE_SIZE} onPage={setPage} />
         </>
       )}
     </div>
@@ -1533,51 +1297,35 @@ function LogsTab({ logs }) {
 // ─── Analytics Tab (reuses chart data in alternate layout) ────────────────────
 
 function AnalyticsTab({ chartData, logs }) {
-  const today = todayISO()
-  const inToday  = logs.filter(l => l.scan_type === 'IN'  && new Date(l.scanned_at).toISOString().split('T')[0] === today).length
-  const outToday = logs.filter(l => l.scan_type === 'OUT' && new Date(l.scanned_at).toISOString().split('T')[0] === today).length
+  const today = logs.filter(l => isToday(l.scanned_at))
+  const lastWeek = chartData.daily.reduce((sum, day) => sum + day.scans, 0)
 
   return (
     <div className="fade-up">
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px,1fr))', gap: 16, marginBottom: 20 }}>
-        {[
-          { label: 'Entries Today',  value: inToday,  color: '#2563eb', bg: '#dbeafe', icon: '🔵' },
-          { label: 'Exits Today',    value: outToday, color: '#f59e0b', bg: '#fef3c7', icon: '🟡' },
-          { label: 'Total This Week', value: chartData.daily.reduce((a,b) => a + b.scans, 0), color: '#10b981', bg: '#d1fae5', icon: '📊' },
-          { label: 'Avg Daily Scans', value: Math.round(chartData.weekly.reduce((a,b)=>a+b.scans,0) / Math.max(1, chartData.weekly.length)), color: '#6366f1', bg: '#e0e7ff', icon: '📈' },
-        ].map((c, i) => (
-          <div key={c.label} className="stat-card" style={{ '--stat-color': c.color, '--stat-bg': c.bg, animationDelay: `${i*60}ms` }}>
-            <div className="stat-icon">{c.icon}</div>
-            <div className="stat-body">
-              <div className="stat-value">{c.value}</div>
-              <div className="stat-label">{c.label}</div>
-            </div>
-          </div>
-        ))}
-      </div>
+      <StatGrid
+        items={[
+          { label: 'Entries today', value: today.filter(l => logEvent(l) === 'ENTRY').length },
+          { label: 'Exits today', value: today.filter(l => logEvent(l) === 'EXIT').length },
+          { label: 'Scans in 7 days', value: lastWeek },
+          { label: 'Average per day', value: Math.round((lastWeek / 7) * 10) / 10 },
+        ]}
+      />
 
       <div className="content-card">
         <div className="card-header">
-          <div className="card-header-left">
-            <div className="card-icon">📈</div>
-            <div>
-              <div className="card-title">Hourly Activity Heatmap</div>
-              <div className="card-subtitle">Scan distribution across the last 24 hours</div>
-            </div>
+          <div>
+              <h2 className="card-title">Busiest hours</h2>
+              <div className="card-subtitle">Gate scans in the last 24 hours</div>
           </div>
         </div>
         <div className="card-body">
           <ResponsiveContainer width="100%" height={280}>
-            <BarChart data={chartData.hourly} margin={{ top: 4, right: 4, bottom: 0, left: -10 }}>
+            <BarChart data={chartData.hourly} margin={{ top: 4, right: 4, bottom: 0, left: -22 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-              <XAxis dataKey="hour" tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+              <XAxis dataKey="hour" tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
               <Tooltip formatter={(v) => [v, 'Scans']} />
-              <Bar dataKey="scans" radius={[4,4,0,0]} maxBarSize={24}>
-                {chartData.hourly.map((entry, i) => (
-                  <Cell key={i} fill={`hsl(${220 + entry.scans * 8}, 80%, ${65 - entry.scans * 3}%)`} />
-                ))}
-              </Bar>
+              <Bar dataKey="scans" fill={CHART_COLORS.primary} radius={[4, 4, 0, 0]} maxBarSize={24} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -1631,35 +1379,32 @@ function ReportsTab({ laptops, logs, reports, chartData }) {
         ['Lost Reports', lost],
         ['Stolen Reports', stolen],
         ['Active Devices', active],
-        ['Scans Last 7 Days', chartData?.daily?.reduce((sum, d) => sum + d.scans, 0) || 0],
+        ['Scans Last 7 days', chartData?.daily?.reduce((sum, d) => sum + d.scans, 0) || 0],
       ]
     )
   }
 
   const cards = [
-    { title: 'Laptop Registry', body: 'Export all registered laptops with owner, campus, and security status.', action: () => exportLaptopsToCSV(laptops), button: 'Export Laptops CSV' },
-    { title: 'Gate Activity', body: 'Export entry and exit activity with guard and device details.', action: exportLogs, button: 'Export Gate Logs CSV' },
-    { title: 'Lost & Stolen', body: 'Export the report queue including recovered devices and reasons.', action: exportLostStolen, button: 'Export Reports CSV' },
-    { title: 'Security Summary', body: 'Export headline totals for daily reporting and handover notes.', action: exportSummary, button: 'Export Summary CSV' },
+    { title: 'Laptop Registry', body: 'Every registered laptop with its owner, campus and security status.', action: () => exportLaptopsToCSV(laptops), button: 'Download laptops' },
+    { title: 'Gate Activity', body: 'Every entry and exit with the guard and device.', action: exportLogs, button: 'Download gate log' },
+    { title: 'Lost & Stolen', body: 'All reports with reasons, including recovered laptops.', action: exportLostStolen, button: 'Download reports' },
+    { title: 'Security Summary', body: 'The main totals on one page.', action: exportSummary, button: 'Download summary' },
   ]
 
   return (
     <div className="content-card fade-up">
       <div className="card-header">
-        <div className="card-header-left">
-          <div className="card-icon">⊟</div>
-          <div>
-            <div className="card-title">Reports</div>
-            <div className="card-subtitle">Generate operational exports from current dashboard data</div>
-          </div>
+        <div>
+            <h2 className="card-title">Reports</h2>
+            <div className="card-subtitle">Download the current data as CSV files</div>
         </div>
       </div>
-      <div style={{ padding: 22, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 16 }}>
+      <div style={{ padding: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 230px), 1fr))', gap: 16 }}>
         {cards.map(card => (
           <div key={card.title} style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: 18, background: '#fff' }}>
             <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>{card.title}</div>
-            <div style={{ fontSize: 13, color: '#64748b', lineHeight: 1.45, minHeight: 56 }}>{card.body}</div>
-            <button className="btn btn-outline btn-sm" style={{ marginTop: 16 }} onClick={card.action}>
+            <div style={{ fontSize: 14, color: '#475569', lineHeight: 1.45 }}>{card.body}</div>
+            <button className="btn btn-outline" style={{ marginTop: 16 }} onClick={card.action}>
               {card.button}
             </button>
           </div>
@@ -1669,93 +1414,42 @@ function ReportsTab({ laptops, logs, reports, chartData }) {
   )
 }
 
-function SettingsTab({ user, sidebarCollapsed, onToggleSidebar, onRefresh, onChangePassword, onLogout }) {
-  const [saved, setSaved] = useState('')
-  const [autoRefresh, setAutoRefresh] = useState(() => localStorage.getItem('adminAutoRefresh') === 'true')
-  const [denseTables, setDenseTables] = useState(() => localStorage.getItem('adminDenseTables') === 'true')
-
-  useEffect(() => {
-    document.body.classList.toggle('admin-dense', denseTables)
-    return () => document.body.classList.remove('admin-dense')
-  }, [denseTables])
-
-  useEffect(() => {
-    if (!autoRefresh) return undefined
-    const interval = setInterval(onRefresh, 60000)
-    return () => clearInterval(interval)
-  }, [autoRefresh, onRefresh])
-
-  const saveToggle = (key, value, setter) => {
-    setter(value)
-    localStorage.setItem(key, String(value))
-    setSaved('Settings saved on this browser.')
-    window.setTimeout(() => setSaved(''), 2200)
-  }
-
-  const clearLocalSettings = () => {
-    localStorage.removeItem('adminAutoRefresh')
-    localStorage.removeItem('adminDenseTables')
-    setAutoRefresh(false)
-    setDenseTables(false)
-    setSaved('Local admin settings cleared.')
-    window.setTimeout(() => setSaved(''), 2200)
-  }
-
+function SettingsTab({ user, preferences, onPreference, onRefresh, onChangePassword, onLogout }) {
   return (
     <div className="content-card fade-up">
       <div className="card-header">
-        <div className="card-header-left">
-          <div className="card-icon">⊛</div>
-          <div>
-            <div className="card-title">Settings</div>
-            <div className="card-subtitle">Admin account and dashboard preferences</div>
-          </div>
+        <div>
+            <h2 className="card-title">Settings</h2>
+            <div className="card-subtitle">Your account and this dashboard</div>
         </div>
       </div>
 
-      {saved && (
-        <div style={{ margin: 18, background: '#f0fff4', color: '#166534', border: '1px solid #bbf7d0', borderRadius: 10, padding: '10px 14px', fontSize: 13 }}>
-          {saved}
-        </div>
-      )}
-
-      <div style={{ padding: 22, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 18 }}>
+      <div style={{ padding: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: 18 }}>
         <div style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: 18 }}>
           <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: 12 }}>Account</div>
-          <div style={{ fontSize: 13, color: '#64748b', marginBottom: 14 }}>
+          <div style={{ fontSize: 14, color: '#475569', marginBottom: 14 }}>
             Signed in as <strong>{user?.name || 'Admin'}</strong><br />
             {user?.email || 'No email available'}
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <button className="btn btn-sm btn-primary" onClick={onChangePassword}>Change Password</button>
-            <button className="btn btn-sm btn-outline" onClick={onLogout}>Sign Out</button>
+            <button className="btn btn-primary" onClick={onChangePassword}>Change Password</button>
+            <button className="btn btn-outline" onClick={onLogout}>Sign Out</button>
           </div>
         </div>
 
         <div style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: 18 }}>
           <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: 12 }}>Dashboard</div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, color: '#334155', marginBottom: 12 }}>
-            <input type="checkbox" checked={autoRefresh} onChange={e => saveToggle('adminAutoRefresh', e.target.checked, setAutoRefresh)} />
-            Refresh dashboard data every 60 seconds
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, fontSize: 15, color: '#334155' }}>
+            <input type="checkbox" checked={preferences.adminAutoRefresh} onChange={e => onPreference('adminAutoRefresh', e.target.checked)} />
+            Refresh the data every minute
           </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, color: '#334155', marginBottom: 14 }}>
-            <input type="checkbox" checked={denseTables} onChange={e => saveToggle('adminDenseTables', e.target.checked, setDenseTables)} />
-            Prefer compact table view
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, fontSize: 15, color: '#334155', marginBottom: 8 }}>
+            <input type="checkbox" checked={preferences.adminDenseTables} onChange={e => onPreference('adminDenseTables', e.target.checked)} />
+            Compact tables
           </label>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <button className="btn btn-sm btn-outline" onClick={onRefresh}>Refresh Data</button>
-            <button className="btn btn-sm btn-outline" onClick={onToggleSidebar}>
-              {sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
-            </button>
+            <button className="btn btn-outline" onClick={onRefresh}>Refresh Data</button>
           </div>
-        </div>
-
-        <div style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: 18 }}>
-          <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: 12 }}>Local Preferences</div>
-          <div style={{ fontSize: 13, color: '#64748b', lineHeight: 1.45, marginBottom: 14 }}>
-            These preferences are stored only in this browser and do not affect other admins.
-          </div>
-          <button className="btn btn-sm btn-outline" onClick={clearLocalSettings}>Clear Local Settings</button>
         </div>
       </div>
     </div>
@@ -1764,67 +1458,14 @@ function SettingsTab({ user, sidebarCollapsed, onToggleSidebar, onRefresh, onCha
 
 // ─── Shared ───────────────────────────────────────────────────────────────────
 
-function PaginationBar({ page, totalPages, total, onPage }) {
-  if (totalPages <= 1) return null
-  const pages = Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
-    if (totalPages <= 7) return i + 1
-    if (page <= 4) return i + 1
-    if (page >= totalPages - 3) return totalPages - 6 + i
-    return page - 3 + i
-  })
-
-  return (
-    <div className="pagination">
-      <span className="pagination-info">Showing {Math.min((page-1)*PAGE_SIZE+1, total)}–{Math.min(page*PAGE_SIZE, total)} of {total} records</span>
-      <div className="pagination-btns">
-        <button className="page-btn" disabled={page === 1} onClick={() => onPage(1)}>«</button>
-        <button className="page-btn" disabled={page === 1} onClick={() => onPage(p => p - 1)}>‹</button>
-        {pages.map(n => (
-          <button key={n} className={`page-btn${n === page ? ' active' : ''}`} onClick={() => onPage(n)}>{n}</button>
-        ))}
-        <button className="page-btn" disabled={page === totalPages} onClick={() => onPage(p => p + 1)}>›</button>
-        <button className="page-btn" disabled={page === totalPages} onClick={() => onPage(totalPages)}>»</button>
-      </div>
-    </div>
-  )
-}
-
 function LoadingSkeleton() {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))', gap: 16 }}>
-        {[0,1,2,3].map(i => (
-          <div key={i} style={{ height: 96, borderRadius: 16 }} className="skeleton" />
-        ))}
+    <div aria-label="Loading">
+      <div className="stat-grid">
+        {[0, 1, 2, 3].map(i => <div key={i} style={{ height: 86 }} className="skeleton" />)}
       </div>
-      <div style={{ height: 320, borderRadius: 16 }} className="skeleton" />
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
-        <div style={{ height: 260, borderRadius: 16 }} className="skeleton" />
-        <div style={{ height: 260, borderRadius: 16 }} className="skeleton" />
-      </div>
+      <div style={{ height: 320 }} className="skeleton" />
     </div>
-  )
-}
-
-function Footer() {
-  const year = new Date().getFullYear()
-  return (
-    <footer className="aastu-footer">
-      <div className="footer-left">
-        <span style={{ fontWeight: 600, color: '#475569' }}>AASTU</span>
-        <span className="footer-divider">·</span>
-        <span>Campus Security Operations Platform</span>
-        <span className="footer-divider">·</span>
-        <span>IT Department — Registrar Division</span>
-      </div>
-      <div className="footer-right">
-        <span className="footer-version">v2.0.0</span>
-        <span className="footer-divider">·</span>
-        <span>© {year} Addis Ababa Science and Technology University</span>
-        <span className="footer-divider">·</span>
-        <a href="mailto:it-support@aastu.edu.et" className="footer-link">IT Support</a>
-      </div>
-    </footer>
   )
 }
 
@@ -1840,30 +1481,50 @@ export default function AdminDashboard() {
   const [showAddStudentModal, setShowAddStudentModal] = useState(false)
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false)
   const [studentsKey, setStudentsKey]     = useState(0)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [preferences, setPreferences] = useState(() => ({
+    adminAutoRefresh: localStorage.getItem('adminAutoRefresh') === 'true',
+    adminDenseTables: localStorage.getItem('adminDenseTables') === 'true',
+  }))
 
   const { laptops, logs, reports, loading, error, refetch } = useDashboardData()
 
-  const chartData = useMemo(
-    () => (laptops.length || logs.length) ? buildChartData(logs, laptops) : null,
-    [logs, laptops]
-  )
+  const chartData = useMemo(() => buildChartData(logs, laptops), [logs, laptops])
+
+  useEffect(() => {
+    document.body.classList.toggle('admin-dense', preferences.adminDenseTables)
+    return () => document.body.classList.remove('admin-dense')
+  }, [preferences.adminDenseTables])
+
+  useEffect(() => {
+    if (!preferences.adminAutoRefresh) return undefined
+    const interval = setInterval(refetch, 60000)
+    return () => clearInterval(interval)
+  }, [preferences.adminAutoRefresh, refetch])
+
+  useEffect(() => {
+    if (!menuOpen) return undefined
+    const handleKeyDown = (e) => { if (e.key === 'Escape') setMenuOpen(false) }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [menuOpen])
+
+  const handlePreference = (key, value) => {
+    localStorage.setItem(key, String(value))
+    setPreferences(current => ({ ...current, [key]: value }))
+  }
+
+  const handleTab = (tab) => {
+    setActiveTab(tab)
+    setMenuOpen(false)
+    window.scrollTo(0, 0)
+  }
 
   const handleLogout = () => { logout(); navigate('/login') }
   // Export laptops for the laptops tab
   const handleExportLaptops = useCallback(() => exportLaptopsToCSV(laptops), [laptops])
 
-  const tabTitles = {
-    overview:  { title: 'System Overview', subtitle: `Real-time insights — ${new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}` },
-    students:  { title: 'Student Registry', subtitle: 'Manage enrolled students and their device registrations' },
-    laptops:   { title: 'Device Registry', subtitle: 'All registered laptops and campus tracking status' },
-    lostStolen: { title: 'Lost & Stolen Reports', subtitle: 'Review reported devices and mark recovered laptops active' },
-    logs:      { title: 'Gate Event Log', subtitle: 'Full audit trail of all entry and exit events' },
-    analytics: { title: 'Analytics & Reports', subtitle: 'Statistical analysis and usage patterns' },
-    reports:   { title: 'Reports', subtitle: 'Export operational reports and dashboard summaries' },
-    settings:  { title: 'Settings', subtitle: 'Manage admin preferences and account actions' },
-  }
-
-  const current = tabTitles[activeTab] || tabTitles.overview
+  const current = TABS.find(tab => tab.id === activeTab)
 
   return (
     <>
@@ -1871,7 +1532,9 @@ export default function AdminDashboard() {
 
       <Sidebar
         activeTab={activeTab}
-        onTab={setActiveTab}
+        onTab={handleTab}
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed(c => !c)}
       />
@@ -1879,43 +1542,34 @@ export default function AdminDashboard() {
       <Topbar
         user={user}
         onLogout={handleLogout}
-        activeTab={activeTab}
+        title={current.title}
         collapsed={sidebarCollapsed}
+        onOpenMenu={() => setMenuOpen(true)}
         onChangePassword={() => setShowChangePasswordModal(true)}
       />
 
       <main className={`aastu-main${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
-        {/* Page Header */}
-        <div className="page-header">
-          <h1 className="page-title">{current.title}</h1>
-          <p className="page-subtitle">{current.subtitle}</p>
-        </div>
-
-        {/* Stat Cards (always visible) */}
-        <StatCards laptops={laptops} logs={logs} />
-
-        {/* Error Banner */}
-        {error && (
-          <div className="error-banner">
-            <span>⚠ {error}</span>
-            <button className="btn btn-sm btn-outline" onClick={refetch} style={{ color: '#9f1239', borderColor: '#9f1239' }}>Retry</button>
-          </div>
-        )}
+        {error && <div className="mb-4"><Alert onRetry={refetch}>{error}</Alert></div>}
 
         {/* Tab Content */}
         {loading ? <LoadingSkeleton /> : (
           <>
-            {activeTab === 'overview'  && chartData && <OverviewTab chartData={chartData} />}
+            {activeTab === 'overview'  && (
+              <>
+                <StatCards laptops={laptops} logs={logs} />
+                <OverviewTab chartData={chartData} />
+              </>
+            )}
             {activeTab === 'laptops'   && <LaptopsTab laptops={laptops} onExport={handleExportLaptops} />}
             {activeTab === 'lostStolen' && <LostStolenReportsTab reports={reports} onRecovered={refetch} />}
             {activeTab === 'logs'      && <LogsTab logs={logs} />}
-            {activeTab === 'analytics' && chartData && <AnalyticsTab chartData={chartData} logs={logs} />}
+            {activeTab === 'analytics' && <AnalyticsTab chartData={chartData} logs={logs} />}
             {activeTab === 'reports'   && <ReportsTab laptops={laptops} logs={logs} reports={reports} chartData={chartData} />}
             {activeTab === 'settings'  && (
               <SettingsTab
                 user={user}
-                sidebarCollapsed={sidebarCollapsed}
-                onToggleSidebar={() => setSidebarCollapsed(c => !c)}
+                preferences={preferences}
+                onPreference={handlePreference}
                 onRefresh={refetch}
                 onChangePassword={() => setShowChangePasswordModal(true)}
                 onLogout={handleLogout}
@@ -1924,20 +1578,17 @@ export default function AdminDashboard() {
             {activeTab === 'students'  && (
               <div className="content-card fade-up">
                 <div className="card-header">
-                  <div className="card-header-left">
-                    <div className="card-icon">👥</div>
-                    <div>
-                      <div className="card-title">Student Registry</div>
-                      <div className="card-subtitle">Manage and upload student records</div>
-                    </div>
+                  <div>
+                      <h2 className="card-title">All students</h2>
+                      <div className="card-subtitle">Records, photos and laptops</div>
                   </div>
                   <div className="card-actions">
-                    <button className="btn btn-outline btn-sm" onClick={() => setShowAddStudentModal(true)}>
-                      ➕ Add Student
+                    <button type="button" className="ui-btn ui-btn-primary" onClick={() => setShowAddStudentModal(true)}>
+                      <Plus size={17} aria-hidden="true" /> Add student
                     </button>
                   </div>
                 </div>
-                <div style={{ padding: '0 0 4px' }}>
+                <div>
                   <StudentsTab
                     key={studentsKey}
                     onUploadFile={() => setShowUploadModal(true)}
@@ -1948,8 +1599,6 @@ export default function AdminDashboard() {
             )}
           </>
         )}
-
-        <Footer />
       </main>
 
       {showChangePasswordModal && (
