@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { io } from 'socket.io-client'
+import { DEPLOYED_API_URL } from '../api/backendUrl'
 import { useAuth } from './AuthContext'
 
 const SocketContext = createContext(null)
@@ -15,11 +16,10 @@ export const useSocket = () => {
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 // Same rule as api/axios.js: local development always talks to the local
-// backend, even though VITE_API_URL points at the deployed one.
+// backend, even though DEPLOYED_API_URL points at the deployed one.
 const resolveSocketOrigin = () => {
   if (LOCAL_HOSTNAMES.has(window.location.hostname)) return 'http://localhost:5001'
-  const configured = import.meta.env.VITE_API_URL || 'https://aastu-gate-backend-i3nw.onrender.com/api'
-  return new URL(configured, window.location.origin).origin
+  return new URL(DEPLOYED_API_URL, window.location.origin).origin
 }
 
 export const SocketProvider = ({ children }) => {
