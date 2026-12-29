@@ -4,13 +4,6 @@
 # Secrets marked `sync: false` are prompted for in the Render Dashboard and are
 # never stored in this file.
 
-databases:
-  - name: aastu-gate-db
-    databaseName: aastu_laptop
-    user: aastu
-    plan: free
-    region: frankfurt
-
 services:
   - type: web
     name: aastu-gate-backend
@@ -26,10 +19,10 @@ services:
     # ADMIN and GUARD accounts.
     initialDeployHook: npm run seed
     envVars:
+      # Neon connection string (https://neon.com), with connection pooling off
+      # because Prisma migrations need a direct connection.
       - key: DATABASE_URL
-        fromDatabase:
-          name: aastu-gate-db
-          property: connectionString
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: NODE_VERSION
