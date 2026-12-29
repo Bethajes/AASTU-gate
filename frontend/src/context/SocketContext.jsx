@@ -24,33 +24,31 @@ const resolveSocketOrigin = () => {
 
 export const SocketProvider = ({ children }) => {
   const { user, token } = useAuth()
+  const userId = user?.id
   const [socket, setSocket] = useState(null)
   const [isConnected, setIsConnected] = useState(false)
 
   useEffect(() => {
-    if (!token || !user) {
-      setSocket(null)
-      setIsConnected(false)
-      return undefined
-    }
+    if (!token || !userId) return undefined
 
     const newSocket = io(resolveSocketOrigin(), {
       auth: { token },
       transports: ['websocket'],
     })
 
-    newSocket.on('connect', () => setIsConnected(true))
+    newSocket.on('connect', () => {
+      setSocket(newSocket)
+      setIsConnected(true)
+    })
     newSocket.on('disconnect', () => setIsConnected(false))
     newSocket.on('connect_error', () => setIsConnected(false))
-
-    setSocket(newSocket)
 
     return () => {
       newSocket.disconnect()
       setSocket(null)
       setIsConnected(false)
     }
-  }, [token, user])
+  }, [token, userId])
 
   return (
     <SocketContext.Provider value={{ socket, isConnected }}>

@@ -64,7 +64,7 @@ describe('DeleteConfirmModal', () => {
           fireEvent.click(screen.getByRole('button', { name: /^delete$/i }))
 
           await waitFor(() => {
-            expect(API.delete).toHaveBeenCalledWith(`/students/${target.id}`)
+            expect(API.delete).toHaveBeenCalledWith(`/students/${encodeURIComponent(target.id)}`)
             expect(onSuccess).toHaveBeenCalledWith(target.id)
           })
 

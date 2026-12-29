@@ -4,6 +4,7 @@ import AASTUHeader from '../components/AASTUHeader'
 import AASTUFooter from '../components/AASTUFooter'
 import { useSocket } from '../context/SocketContext'
 import { buildPhotoUrl } from '../utils/photoUrl'
+import SafeImage from '../components/ui/SafeImage'
 import PhotoPicker from '../components/ui/PhotoPicker'
 import { formatGateCode } from '../utils/laptopStatus'
 import {
@@ -424,6 +425,15 @@ function QRScanner({ onDetected, onClose }) {
   )
 }
 
+/** Brings a new result into view; on a phone it often appears below or above the screen. */
+function Reveal({ children }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+  }, [])
+  return <div ref={ref} className="guard-reveal">{children}</div>
+}
+
 // ─── Guest registration ──────────────────────────────────────────────────────
 
 const GUEST_FIELDS = [
@@ -490,7 +500,7 @@ function GuestRegistrationForm({ onSuccess }) {
       )}
 
       {issuedPass && (
-        <div style={styles.issuedPanel} className="guard-issued">
+        <Reveal key={issuedPass.guestCode}><div style={styles.issuedPanel} className="guard-issued">
           <div style={styles.issuedIcon}>
             <Icon name="check" size={20} strokeWidth={2.2} />
           </div>
@@ -505,7 +515,7 @@ function GuestRegistrationForm({ onSuccess }) {
             <Icon name="copy" size={15} />
             {copied ? 'Copied' : 'Copy code'}
           </button>
-        </div>
+        </div></Reveal>
       )}
 
       <form onSubmit={handleSubmit} noValidate>
@@ -733,7 +743,7 @@ function GuardRegisterLaptopForm() {
 
   if (registered) {
     return (
-      <div>
+      <Reveal>
         <div style={styles.issuedPanel} className="guard-issued">
           <div style={styles.issuedIcon}>
             <Icon name="check" size={20} strokeWidth={2.2} />
@@ -753,7 +763,7 @@ function GuardRegisterLaptopForm() {
         <button type="button" className="guard-btn guard-btn-primary" onClick={reset}>
           Register another laptop
         </button>
-      </div>
+      </Reveal>
     )
   }
 
@@ -770,7 +780,7 @@ function GuardRegisterLaptopForm() {
             <input
               id="laptop-studentId"
               className="guard-input"
-              style={{ ...styles.input, flex: '1 1 220px', ...(findError ? { borderColor: C.red } : {}) }}
+              style={{ ...styles.input, flex: '1 1 220px', ...(findError ? { border: `1.5px solid ${C.red}` } : {}) }}
               placeholder="e.g. ETS0123/14"
               autoComplete="off"
               autoCapitalize="characters"
@@ -796,13 +806,16 @@ function GuardRegisterLaptopForm() {
   return (
     <div>
       <div style={styles.ownerCard}>
-        {student.photo ? (
-          <img src={buildPhotoUrl(student.photo)} alt={student.full_name} style={styles.ownerPhoto} />
-        ) : (
+        <SafeImage
+          src={buildPhotoUrl(student.photo)}
+          alt={student.full_name}
+          style={styles.ownerPhoto}
+          fallback={
           <div style={{ ...styles.ownerPhoto, display: 'grid', placeItems: 'center', color: C.muted }}>
             <Icon name="user" size={30} />
           </div>
-        )}
+          }
+        />
         <div style={{ flex: '1 1 160px', minWidth: 0 }}>
           <div style={styles.ownerName}>{student.full_name}</div>
           <div style={styles.ownerMeta}>{student.student_id}</div>
@@ -829,7 +842,7 @@ function GuardRegisterLaptopForm() {
                   id={`laptop-${name}`}
                   name={name}
                   className="guard-input"
-                  style={{ ...styles.input, ...(errors[name] ? { borderColor: C.red } : {}) }}
+                  style={{ ...styles.input, ...(errors[name] ? { border: `1.5px solid ${C.red}` } : {}) }}
                   placeholder={placeholder}
                   autoComplete="off"
                   value={form[name]}
@@ -901,7 +914,7 @@ function BlockReasonModal({ laptop, onConfirm, onCancel }) {
           <textarea
             id="block-reason"
             className="guard-input"
-            style={{ ...styles.textarea, ...(error ? { borderColor: C.red } : {}) }}
+            style={{ ...styles.textarea, ...(error ? { border: `1.5px solid ${C.red}` } : {}) }}
             placeholder="e.g. Serial number does not match the registered device."
             value={reason}
             onChange={(e) => {
@@ -1374,6 +1387,7 @@ export default function GuardDashboard() {
           to { opacity: 1; transform: none; }
         }
 
+        .guard-reveal { scroll-margin-top: 76px; }
         .guard-shell * { box-sizing: border-box; }
         .guard-shell button { font-family: inherit; }
         .guard-shell input, .guard-shell textarea { font-family: inherit; }
@@ -1836,11 +1850,13 @@ export default function GuardDashboard() {
               </section>
 
               {record?.type === 'guest' && (
-                <GuestCard guest={record} onRefresh={refreshRecord} />
+                <Reveal key={record.id}>
+                  <GuestCard guest={record} onRefresh={refreshRecord} />
+                </Reveal>
               )}
 
               {record?.type === 'laptop' && (
-                <section style={styles.card} className="guard-card guard-fade">
+                <Reveal key={record.id}><section style={styles.card} className="guard-card guard-fade">
                   <header style={styles.cardHeader} className="guard-card-header">
                     <div>
                       <h2 style={styles.cardTitle}>Laptop verification</h2>
@@ -1889,31 +1905,29 @@ export default function GuardDashboard() {
                   <div style={styles.resultBody} className="guard-result-body">
                     <div style={styles.photos} className="guard-photos">
                       <figure style={styles.figure}>
-                        {record.photo_url ? (
-                          <img
-                            src={buildPhotoUrl(record.photo_url)}
-                            alt={`${record.brand || 'Registered'} laptop`}
-                            style={styles.photo}
-                          />
-                        ) : (
+                        <SafeImage
+                          src={buildPhotoUrl(record.photo_url)}
+                          alt={`${record.brand || 'Registered'} laptop`}
+                          style={styles.photo}
+                          fallback={
                           <div style={styles.photoPlaceholder} className="guard-photo-placeholder">
                             <Icon name="laptop" size={28} />
                           </div>
-                        )}
+                          }
+                        />
                         <figcaption style={styles.figCaption}>Laptop photo</figcaption>
                       </figure>
                       <figure style={styles.figure}>
-                        {record.student_photo_url ? (
-                          <img
-                            src={buildPhotoUrl(record.student_photo_url)}
-                            alt={`${record.owner_name || 'Registered'} student`}
-                            style={styles.photo}
-                          />
-                        ) : (
+                        <SafeImage
+                          src={buildPhotoUrl(record.student_photo_url)}
+                          alt={`${record.owner_name || 'Registered'} student`}
+                          style={styles.photo}
+                          fallback={
                           <div style={styles.photoPlaceholder} className="guard-photo-placeholder">
                             <Icon name="user" size={28} />
                           </div>
-                        )}
+                          }
+                        />
                         <figcaption style={styles.figCaption}>Owner photo</figcaption>
                       </figure>
                     </div>
@@ -2008,7 +2022,7 @@ export default function GuardDashboard() {
                       )}
                     </div>
                   </div>
-                </section>
+                </section></Reveal>
               )}
             </>
           )}
@@ -2636,7 +2650,9 @@ const styles = {
   segment: {
     minHeight: 42,
     padding: '7px 13px',
-    border: '1px solid transparent',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'transparent',
     borderRadius: 7,
     backgroundColor: 'transparent',
     color: C.textSoft,
@@ -2706,7 +2722,7 @@ const styles = {
     transition: 'background-color .16s ease',
   },
   resultListName: { display: 'block', fontSize: 14, fontWeight: 700, color: C.text },
-  resultListMeta: { display: 'block', marginTop: 2, fontSize: 14, color: C.muted },
+  resultListMeta: { display: 'block', overflowWrap: 'anywhere', marginTop: 2, fontSize: 14, color: C.muted },
   monoInline: { fontFamily: C.mono, color: C.navy, fontWeight: 600 },
 
   resultBody: { display: 'flex', gap: 22, flexWrap: 'wrap' },

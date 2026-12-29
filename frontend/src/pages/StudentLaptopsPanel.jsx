@@ -1,19 +1,20 @@
 import { useState, useEffect, useCallback } from 'react'
+import { ArrowRightLeft, Camera, History, Laptop, Plus, Trash2 } from 'lucide-react'
 import API from '../api/axios'
+import Alert from '../components/student/Alert'
+import ConfirmModal from '../components/ui/ConfirmModal'
+import Modal from '../components/ui/Modal'
+import SafeImage from '../components/ui/SafeImage'
+import PhotoPicker from '../components/ui/PhotoPicker'
+import { PHOTO_ACCEPT, photoProblem, shrinkPhoto } from '../utils/image'
+import { buildPhotoUrl } from '../utils/photoUrl'
+import { formatDateTime } from '../utils/time'
 import TransferLaptopModal from './TransferLaptopModal'
 
-const API_ORIGIN = (API.defaults?.baseURL || '').replace(/\/api\/?$/, '')
-
-function laptopPhotoUrl(url) {
-  if (!url) return null
-  if (/^https?:\/\//i.test(url)) return url
-  return `${API_ORIGIN}${url.startsWith('/') ? url : `/${url}`}`
-}
-
-const STATUS_STYLE = {
-  VERIFIED: { bg: '#e6ffed', color: '#2e7d32', label: '✅ Verified' },
-  PENDING:  { bg: '#fff8e1', color: '#e65100', label: '⏳ Pending' },
-  BLOCKED:  { bg: '#fdecea', color: '#c62828', label: '🚫 Blocked' },
+const STATUS = {
+  VERIFIED: { badge: 'badge-green', label: 'Verified' },
+  PENDING: { badge: 'badge-amber', label: 'Not verified' },
+  BLOCKED: { badge: 'badge-red', label: 'Blocked' },
 }
 
 // ─── Register Laptop Form ─────────────────────────────────────────────────────
@@ -21,7 +22,6 @@ const STATUS_STYLE = {
 function RegisterLaptopForm({ studentId, onSuccess, onCancel }) {
   const [form, setForm]         = useState({ serialNumber: '', brand: '', model: '' })
   const [photo, setPhoto]       = useState(null)
-  const [photoPreview, setPhotoPreview] = useState(null)
   const [errors, setErrors]     = useState({})
   const [apiError, setApiError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
@@ -30,13 +30,6 @@ function RegisterLaptopForm({ studentId, onSuccess, onCancel }) {
     const { name, value } = e.target
     setForm(prev => ({ ...prev, [name]: value }))
     if (errors[name]) setErrors(prev => ({ ...prev, [name]: undefined }))
-  }
-
-  const handlePhoto = e => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setPhoto(file)
-    setPhotoPreview(URL.createObjectURL(file))
   }
 
   const handleSubmit = async e => {
@@ -69,59 +62,35 @@ function RegisterLaptopForm({ studentId, onSuccess, onCancel }) {
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate style={s.regForm}>
-      <p style={s.regTitle}>Register Laptop on Behalf of Student</p>
-      {apiError && <div style={s.apiError} role="alert">{apiError}</div>}
-
+    <form onSubmit={handleSubmit} noValidate className="space-y-4 p-4 rounded-xl border border-slate-200 bg-slate-50">
       {[
-        { name: 'serialNumber', label: 'Serial Number', placeholder: 'e.g. SN123456' },
-        { name: 'brand',        label: 'Brand',         placeholder: 'e.g. Dell' },
-        { name: 'model',        label: 'Model',         placeholder: 'e.g. XPS 15' },
+        { name: 'brand', label: 'Brand', placeholder: 'e.g. Dell' },
+        { name: 'model', label: 'Model', placeholder: 'e.g. XPS 15' },
+        { name: 'serialNumber', label: 'Serial number', placeholder: 'e.g. SN123456' },
       ].map(({ name, label, placeholder }) => (
-        <div key={name} style={s.fieldGroup}>
-          <label style={s.label}>{label} *</label>
+        <div key={name}>
+          <label htmlFor={`admin-laptop-${name}`} className="ui-label">
+            {label} <span className="text-rose-700">*</span>
+          </label>
           <input
+            id={`admin-laptop-${name}`}
             name={name}
             value={form[name]}
             onChange={handleChange}
             placeholder={placeholder}
-            style={{ ...s.input, ...(errors[name] ? s.inputError : {}) }}
+            autoComplete="off"
+            className="ui-input"
+            aria-invalid={!!errors[name]}
           />
-          {errors[name] && <span style={s.fieldError}>{errors[name]}</span>}
+          {errors[name] && <span className="ui-error" role="alert">{errors[name]}</span>}
         </div>
       ))}
-
-      {/* Photo upload */}
-      <div style={s.fieldGroup}>
-        <label style={s.label}>Laptop Photo (optional)</label>
-        <label style={s.photoUploadLabel}>
-          {photoPreview ? (
-            <img src={photoPreview} alt="preview" style={s.photoPreview} />
-          ) : (
-            <span style={s.photoUploadPlaceholder}>📷 Click to upload photo</span>
-          )}
-          <input
-            type="file"
-            accept="image/*"
-            onChange={handlePhoto}
-            style={{ display: 'none' }}
-          />
-        </label>
-        {photoPreview && (
-          <button
-            type="button"
-            style={s.removePhotoBtn}
-            onClick={() => { setPhoto(null); setPhotoPreview(null) }}
-          >
-            Remove photo
-          </button>
-        )}
-      </div>
-
-      <div style={s.formActions}>
-        <button type="button" style={s.cancelBtn} onClick={onCancel} disabled={submitting}>Cancel</button>
-        <button type="submit" style={s.submitBtn} disabled={submitting}>
-          {submitting ? 'Registering…' : 'Register Laptop'}
+      <PhotoPicker label="Laptop photo" value={photo} onChange={setPhoto} disabled={submitting} />
+      {apiError && <Alert>{apiError}</Alert>}
+      <div className="grid grid-cols-2 gap-2.5">
+        <button type="button" className="ui-btn ui-btn-plain" onClick={onCancel} disabled={submitting}>Cancel</button>
+        <button type="submit" className="ui-btn ui-btn-primary" disabled={submitting}>
+          {submitting ? 'Registering…' : 'Register laptop'}
         </button>
       </div>
     </form>
@@ -196,10 +165,15 @@ export default function StudentLaptopsPanel({ student, onClose }) {
 
   const handlePhotoUpload = async (laptopId, file) => {
     if (!file) return
+    const problem = photoProblem(file)
+    if (problem) {
+      setError(problem)
+      return
+    }
     setUploadingPhotoId(laptopId)
     try {
       const fd = new FormData()
-      fd.append('photo', file)
+      fd.append('photo', await shrinkPhoto(file))
       await API.post(`/laptops/${laptopId}/admin-update-photo`, fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
       })
@@ -211,164 +185,127 @@ export default function StudentLaptopsPanel({ student, onClose }) {
     }
   }
 
-  return (
-    <>
-      {/* Backdrop */}
-      <div style={s.backdrop} onClick={onClose} aria-hidden="true" />
+  // Dialogs stack on top of each other, so only one of them is open at a time.
+  if (transferLaptop) {
+    return (
+      <TransferLaptopModal
+        laptop={transferLaptop}
+        onClose={() => setTransferLaptop(null)}
+        onSuccess={() => { setTransferLaptop(null); fetchLaptops() }}
+      />
+    )
+  }
 
-      {/* Panel */}
-      <aside style={s.panel} role="dialog" aria-label={`Laptops for ${studentName}`}>
-        {/* Header */}
-        <div style={s.panelHeader}>
+  if (confirmId) {
+    return (
+      <ConfirmModal
+        title="Delete laptop"
+        message="Delete this laptop? Its gate records stay but are no longer linked to it. This cannot be undone."
+        busy={deleting}
+        onConfirm={handleDelete}
+        onCancel={() => setConfirmId(null)}
+      />
+    )
+  }
+
+  return (
+    <Modal title="Laptops" onClose={onClose} maxWidth="sm:max-w-xl">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div style={s.panelTitle}>💻 Laptops</div>
-            <div style={s.panelSub}>{studentName} · {studentId}</div>
+            <p className="font-bold text-slate-900">{studentName}</p>
+            <p className="text-sm text-slate-600">{studentId}</p>
           </div>
-          <button style={s.closeBtn} onClick={onClose} aria-label="Close panel">✕</button>
+          {!showRegForm && (
+            <button type="button" className="ui-btn ui-btn-primary" onClick={() => setShowRegForm(true)}>
+              <Plus size={17} aria-hidden="true" /> Register laptop
+            </button>
+          )}
         </div>
 
-        {/* Register button */}
-        {!showRegForm && (
-          <div style={{ padding: '12px 20px', borderBottom: '1px solid #f0f0f0' }}>
-            <button style={s.addBtn} onClick={() => setShowRegForm(true)}>
-              ➕ Register Laptop for Student
-            </button>
-          </div>
-        )}
-
-        {/* Register form */}
         {showRegForm && (
-          <div style={{ padding: '16px 20px', borderBottom: '1px solid #f0f0f0' }}>
-            <RegisterLaptopForm
-              studentId={studentId}
-              onSuccess={() => { setShowRegForm(false); fetchLaptops() }}
-              onCancel={() => setShowRegForm(false)}
-            />
-          </div>
+          <RegisterLaptopForm
+            studentId={studentId}
+            onSuccess={() => { setShowRegForm(false); fetchLaptops() }}
+            onCancel={() => setShowRegForm(false)}
+          />
         )}
 
-        {/* Error */}
-        {error && (
-          <div style={s.errorBanner} role="alert">
-            ⚠️ {error}
-            <button style={s.retryBtn} onClick={fetchLaptops}>Retry</button>
-          </div>
-        )}
-
-        {/* Loading */}
-        {loading && <p style={s.empty}>Loading laptops…</p>}
-
-        {/* Empty */}
+        {error && <Alert onRetry={fetchLaptops}>{error}</Alert>}
+        {loading && <p className="py-8 text-center text-slate-600">Loading laptops…</p>}
         {!loading && !error && laptops.length === 0 && (
-          <p style={s.empty}>No laptops registered for this student.</p>
+          <p className="py-8 text-center text-slate-600">No laptops registered for this student.</p>
         )}
 
-        {/* Laptop list */}
         {!loading && laptops.length > 0 && (
-          <ul style={s.list}>
+          <ul className="space-y-3">
             {laptops.map(laptop => {
-              const st = STATUS_STYLE[laptop.verification_status] ?? STATUS_STYLE.PENDING
-              const photo = laptopPhotoUrl(laptop.photo_url)
+              const status = STATUS[laptop.verification_status] ?? STATUS.PENDING
+              const photo = buildPhotoUrl(laptop.photo_url)
+              const name = `${laptop.brand} ${laptop.model}`
+              const uploading = uploadingPhotoId === laptop.id
+              const logs = transferLogs[laptop.id]
               return (
-                <li key={laptop.id} style={s.laptopItem}>
-                  <div style={s.laptopCard}>
-                    <div style={s.laptopLeft}>
-                      <label style={{ cursor: 'pointer', flexShrink: 0, position: 'relative' }} title="Click to update photo">
-                        {photo ? (
-                          <img src={photo} alt={laptop.brand} style={s.laptopPhoto} />
-                        ) : (
-                          <div style={s.laptopPhotoPlaceholder}>💻</div>
-                        )}
-                        <div style={s.photoOverlay}>
-                          {uploadingPhotoId === laptop.id ? '…' : '📷'}
-                        </div>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          style={{ display: 'none' }}
-                          disabled={uploadingPhotoId === laptop.id}
-                          onChange={e => handlePhotoUpload(laptop.id, e.target.files?.[0])}
-                        />
-                      </label>
-                      <div>
-                        <div style={s.laptopName}>{laptop.brand} {laptop.model}</div>
-                        <div style={s.laptopSerial}>{laptop.serial_number}</div>
-                        <div style={{ marginTop: 4 }}>
-                          <span style={{ ...s.badge, backgroundColor: st.bg, color: st.color }}>
-                            {st.label}
-                          </span>
-                          {laptop.is_in_campus && (
-                            <span style={{ ...s.badge, backgroundColor: '#e3f2fd', color: '#1565c0', marginLeft: 6 }}>
-                              🏛 On Campus
-                            </span>
-                          )}
-                        </div>
+                <li key={laptop.id} className="border border-slate-200 rounded-xl">
+                  <div className="flex items-start gap-3 p-3.5">
+                    <SafeImage
+                      src={photo}
+                      className="w-16 h-16 rounded-lg object-cover bg-slate-100 shrink-0"
+                      fallback={
+                      <span className="w-16 h-16 rounded-lg grid place-items-center bg-slate-100 text-slate-500 shrink-0">
+                        <Laptop size={24} aria-hidden="true" />
+                      </span>
+                      }
+                    />
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 break-words">{name}</p>
+                      <p className="text-sm text-slate-600 break-all">Serial {laptop.serial_number}</p>
+                      <div className="flex flex-wrap gap-1.5 mt-1">
+                        <span className={`badge ${status.badge}`}>{status.label}</span>
+                        <span className="badge badge-slate">{laptop.is_in_campus ? 'On campus' : 'Off campus'}</span>
                       </div>
                     </div>
-                    <div style={s.cardActions}>
-                      <button
-                        style={{ ...s.historyBtn, ...(historyLaptopId === laptop.id ? s.historyBtnActive : {}) }}
-                        onClick={() => toggleHistory(laptop.id)}
-                        aria-label={`Toggle transfer history for ${laptop.brand} ${laptop.model}`}
-                        title="Transfer history"
-                      >
-                        📋
-                      </button>
-                      <button
-                        style={s.transferBtn}
-                        onClick={() => setTransferLaptop(laptop)}
-                        disabled={deleting}
-                        aria-label={`Transfer ${laptop.brand} ${laptop.model}`}
-                        title="Transfer laptop"
-                      >
-                        🔄
-                      </button>
-                      <button
-                        style={s.deleteBtn}
-                        onClick={() => setConfirmId(laptop.id)}
-                        disabled={deleting}
-                        aria-label={`Delete ${laptop.brand} ${laptop.model}`}
-                        title="Delete laptop"
-                      >
-                        🗑
-                      </button>
-                    </div>
+                  </div>
+                  <div className="grid grid-cols-4 px-1.5 py-1 border-t border-slate-100">
+                    <label className="ui-btn !px-1 !gap-1 !flex-col sm:!flex-row py-1.5 text-slate-700 hover:bg-slate-100 cursor-pointer">
+                      <Camera size={17} aria-hidden="true" /> {uploading ? 'Saving…' : 'Photo'}
+                      <input
+                        type="file"
+                        accept={PHOTO_ACCEPT}
+                        className="sr-only"
+                        disabled={uploading}
+                        aria-label={`Change photo of ${name}`}
+                        onChange={e => handlePhotoUpload(laptop.id, e.target.files?.[0])}
+                      />
+                    </label>
+                    <button type="button" className="ui-btn !px-1 !gap-1 !flex-col sm:!flex-row py-1.5 text-slate-700 hover:bg-slate-100" onClick={() => toggleHistory(laptop.id)} aria-expanded={historyLaptopId === laptop.id}>
+                      <History size={17} aria-hidden="true" /> History
+                    </button>
+                    <button type="button" className="ui-btn !px-1 !gap-1 !flex-col sm:!flex-row py-1.5 text-slate-700 hover:bg-slate-100" onClick={() => setTransferLaptop(laptop)}>
+                      <ArrowRightLeft size={17} aria-hidden="true" /> Transfer
+                    </button>
+                    <button type="button" className="ui-btn !px-1 !gap-1 !flex-col sm:!flex-row py-1.5 text-rose-700 hover:bg-rose-50" onClick={() => setConfirmId(laptop.id)}>
+                      <Trash2 size={16} aria-hidden="true" /> Delete
+                    </button>
                   </div>
 
-                  {/* Transfer history panel */}
                   {historyLaptopId === laptop.id && (
-                    <div style={s.historyPanel}>
-                      <div style={s.historyTitle}>Transfer History</div>
-                      {loadingHistory === laptop.id && (
-                        <p style={s.historyEmpty}>Loading…</p>
-                      )}
-                      {!loadingHistory && transferLogs[laptop.id]?.length === 0 && (
-                        <p style={s.historyEmpty}>No transfer history for this laptop.</p>
-                      )}
-                      {!loadingHistory && transferLogs[laptop.id]?.length > 0 && (
-                        <ul style={s.historyList}>
-                          {transferLogs[laptop.id].map(log => (
-                            <li key={log.id} style={s.historyEntry}>
-                              <div style={s.historyRow}>
-                                <span style={s.historyLabel}>From</span>
-                                <span style={s.historyValue}>{log.from_owner_name} <span style={s.historyId}>({log.from_student_id})</span></span>
-                              </div>
-                              <div style={s.historyRow}>
-                                <span style={s.historyLabel}>To</span>
-                                <span style={s.historyValue}>{log.to_owner_name} <span style={s.historyId}>({log.to_student_id})</span></span>
-                              </div>
-                              <div style={s.historyRow}>
-                                <span style={s.historyLabel}>By</span>
-                                <span style={s.historyValue}>{log.transferred_by_name}</span>
-                              </div>
-                              <div style={s.historyRow}>
-                                <span style={s.historyLabel}>When</span>
-                                <span style={s.historyValue}>{new Date(log.transferred_at).toLocaleString()}</span>
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                    <div className="px-4 py-3 border-t border-slate-100 bg-slate-50 rounded-b-xl text-sm text-slate-700">
+                      {loadingHistory === laptop.id && <p>Loading…</p>}
+                      {logs?.length === 0 && <p>This laptop has never been transferred.</p>}
+                      <ul className="space-y-3">
+                        {logs?.map(log => (
+                          <li key={log.id}>
+                            <p>
+                              From <strong>{log.from_owner_name}</strong> ({log.from_student_id}) to{' '}
+                              <strong>{log.to_owner_name}</strong> ({log.to_student_id})
+                            </p>
+                            <p className="text-slate-600">
+                              {formatDateTime(log.transferred_at)}, by {log.transferred_by_name}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   )}
                 </li>
@@ -376,94 +313,7 @@ export default function StudentLaptopsPanel({ student, onClose }) {
             })}
           </ul>
         )}
-      </aside>
-
-      {/* Confirm delete dialog */}
-      {confirmId && (
-        <div style={s.confirmOverlay} role="dialog" aria-modal="true">
-          <div style={s.confirmBox}>
-            <p style={s.confirmMsg}>
-              Delete this laptop? All associated gate logs will be unlinked. This cannot be undone.
-            </p>
-            <div style={s.confirmActions}>
-              <button style={s.cancelBtn} onClick={() => setConfirmId(null)} disabled={deleting}>Cancel</button>
-              <button style={s.confirmDeleteBtn} onClick={handleDelete} disabled={deleting}>
-                {deleting ? 'Deleting…' : 'Delete'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Transfer laptop modal */}
-      {transferLaptop && (
-        <TransferLaptopModal
-          laptop={transferLaptop}
-          onClose={() => setTransferLaptop(null)}
-          onSuccess={() => { setTransferLaptop(null); fetchLaptops() }}
-        />
-      )}
-    </>
+      </div>
+    </Modal>
   )
-}
-
-// ─── Styles ───────────────────────────────────────────────────────────────────
-
-const s = {
-  backdrop:      { position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.3)', zIndex: 200 },
-  panel:         { position: 'fixed', top: 0, right: 0, height: '100vh', width: 420, maxWidth: '95vw', backgroundColor: '#fff', boxShadow: '-4px 0 24px rgba(0,0,0,0.12)', zIndex: 201, display: 'flex', flexDirection: 'column', overflowY: 'auto' },
-  panelHeader:   { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '20px 20px 16px', borderBottom: '1px solid #eee' },
-  panelTitle:    { fontSize: 16, fontWeight: 700, color: '#1a1a2e' },
-  panelSub:      { fontSize: 12, color: '#888', marginTop: 3 },
-  closeBtn:      { background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: '#888', padding: '2px 6px', borderRadius: 4 },
-  addBtn:        { padding: '8px 16px', backgroundColor: '#1a1a2e', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 13, fontWeight: 600 },
-  errorBanner:   { margin: '12px 20px', backgroundColor: '#fff3cd', border: '1px solid #ffc107', borderRadius: 8, padding: '10px 14px', fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  retryBtn:      { padding: '4px 10px', backgroundColor: '#1a1a2e', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 12 },
-  empty:         { textAlign: 'center', color: '#aaa', padding: '40px 20px', fontSize: 14 },
-  list:          { listStyle: 'none', margin: 0, padding: '8px 0' },
-  laptopItem:    { borderBottom: '1px solid #f5f5f5' },
-  laptopCard:    { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 20px', gap: 12 },
-  laptopLeft:    { display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 },
-  laptopPhoto:   { width: 48, height: 48, borderRadius: 8, objectFit: 'cover', border: '1px solid #eee', flexShrink: 0, display: 'block' },
-  laptopPhotoPlaceholder: { width: 48, height: 48, borderRadius: 8, backgroundColor: '#f5f5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, flexShrink: 0 },
-  photoOverlay:  { position: 'absolute', inset: 0, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, opacity: 0, transition: 'opacity 0.15s' },
-  laptopName:    { fontSize: 14, fontWeight: 600, color: '#1a1a2e' },
-  laptopSerial:  { fontSize: 12, color: '#888', fontFamily: 'monospace', marginTop: 2 },
-  badge:         { display: 'inline-block', padding: '2px 8px', borderRadius: 20, fontSize: 11, fontWeight: 500 },
-  deleteBtn:     { background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: '#e53935', padding: '4px 6px', borderRadius: 6, flexShrink: 0 },
-  cardActions:   { display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 },
-  transferBtn:   { background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: '#1565c0', padding: '4px 6px', borderRadius: 6, flexShrink: 0 },
-  historyBtn:    { background: 'none', border: 'none', fontSize: 16, cursor: 'pointer', color: '#888', padding: '4px 6px', borderRadius: 6, flexShrink: 0 },
-  historyBtnActive: { color: '#1a1a2e', backgroundColor: '#f0f0f0' },
-  historyPanel:  { margin: '0 20px 12px', backgroundColor: '#f9f9f9', borderRadius: 8, border: '1px solid #eee', padding: '12px 14px' },
-  historyTitle:  { fontSize: 12, fontWeight: 700, color: '#555', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' },
-  historyEmpty:  { fontSize: 13, color: '#aaa', margin: 0, textAlign: 'center', padding: '8px 0' },
-  historyList:   { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 },
-  historyEntry:  { backgroundColor: '#fff', borderRadius: 6, border: '1px solid #eee', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 4 },
-  historyRow:    { display: 'flex', gap: 8, fontSize: 12 },
-  historyLabel:  { color: '#888', fontWeight: 600, minWidth: 36 },
-  historyValue:  { color: '#1a1a2e' },
-  historyId:     { color: '#888', fontFamily: 'monospace' },
-  // register form
-  regForm:       { display: 'flex', flexDirection: 'column', gap: 0 },
-  regTitle:      { fontSize: 13, fontWeight: 700, color: '#1a1a2e', marginBottom: 12 },
-  apiError:      { backgroundColor: '#fff3cd', border: '1px solid #ffc107', borderRadius: 8, padding: '8px 12px', marginBottom: 12, fontSize: 13, color: '#856404' },
-  fieldGroup:    { marginBottom: 12 },
-  label:         { display: 'block', marginBottom: 4, fontSize: 12, fontWeight: 500, color: '#555' },
-  input:         { display: 'block', width: '100%', padding: '8px 10px', border: '1.5px solid #cbd5e1', borderRadius: 8, fontSize: 13, outline: 'none', boxSizing: 'border-box', backgroundColor: '#fff', color: '#1a1a2e' },
-  inputError:    { borderColor: '#e53935' },
-  fieldError:    { display: 'block', marginTop: 3, fontSize: 11, color: '#e53935' },
-  photoUploadLabel:    { display: 'flex', alignItems: 'center', justifyContent: 'center', border: '2px dashed #ddd', borderRadius: 8, padding: 8, cursor: 'pointer', minHeight: 72, overflow: 'hidden' },
-  photoUploadPlaceholder: { fontSize: 13, color: '#aaa' },
-  photoPreview:        { width: '100%', maxHeight: 120, objectFit: 'cover', borderRadius: 6 },
-  removePhotoBtn:      { marginTop: 4, background: 'none', border: 'none', color: '#e53935', fontSize: 12, cursor: 'pointer', padding: 0 },
-  formActions:   { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 },
-  cancelBtn:     { padding: '7px 16px', backgroundColor: '#fff', color: '#444', border: '1px solid #ddd', borderRadius: 8, cursor: 'pointer', fontSize: 13 },
-  submitBtn:     { padding: '7px 16px', backgroundColor: '#1a1a2e', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 13, fontWeight: 600 },
-  // confirm dialog
-  confirmOverlay:  { position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 300 },
-  confirmBox:      { backgroundColor: '#fff', borderRadius: 12, padding: '28px 32px', maxWidth: 380, width: '90%', boxShadow: '0 8px 32px rgba(0,0,0,0.18)' },
-  confirmMsg:      { fontSize: 14, color: '#1a1a2e', marginBottom: 20, lineHeight: 1.5 },
-  confirmActions:  { display: 'flex', justifyContent: 'flex-end', gap: 10 },
-  confirmDeleteBtn:{ padding: '8px 20px', backgroundColor: '#e53935', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 14, fontWeight: 600 },
 }

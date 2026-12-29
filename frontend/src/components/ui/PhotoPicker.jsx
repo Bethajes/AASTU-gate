@@ -3,10 +3,10 @@ import { Camera, RefreshCw, Trash2 } from 'lucide-react'
 import { MAX_PHOTO_BYTES, PHOTO_ACCEPT, photoProblem, shrinkPhoto } from '../../utils/image'
 
 /**
- * Laptop photo field. On phones the file dialog offers the camera and gallery.
+ * Photo field with preview. On phones the file dialog offers the camera and gallery.
  * `value` is the chosen File (or null); `existingUrl` is an already stored photo.
  */
-export default function PhotoPicker({ label, value, onChange, existingUrl = null, disabled = false }) {
+export default function PhotoPicker({ label, value, onChange, existingUrl = null, alt = 'Laptop', disabled = false }) {
   const inputId = useId()
   const inputRef = useRef(null)
   const [preview, setPreview] = useState({ file: null, url: null })
@@ -68,7 +68,7 @@ export default function PhotoPicker({ label, value, onChange, existingUrl = null
 
       {src ? (
         <div className="rounded-xl border border-slate-300 overflow-hidden">
-          <img src={src} alt="Laptop" className="w-full max-h-64 object-contain bg-slate-100" />
+          <img src={src} alt={alt} className="w-full max-h-64 object-contain bg-slate-100" />
           <div className="flex flex-wrap gap-2 p-3 border-t border-slate-200">
             <button type="button" className={`${actionClass} text-aastu-blue`} onClick={open} disabled={disabled || busy}>
               <RefreshCw size={16} aria-hidden="true" /> Change photo
