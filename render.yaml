@@ -1,8 +1,8 @@
 # Render Blueprint for the AASTU Laptop Gate Pass backend.
-# Deploy from the Render Dashboard: New + > Blueprint, then select this repo.
+# Deploy from the Render Dashboard: New > Blueprint, then select this repo.
 #
-# Secrets marked `sync: false` are prompted for in the Render Dashboard and are
-# never stored in this file.
+# Render asks for the values marked `sync: false` when it first creates the
+# service. Never write passwords or keys in this file: the repo is public.
 
 services:
   - type: web
@@ -12,45 +12,31 @@ services:
     plan: free
     region: frankfurt
     buildCommand: npm install
-    # Apply pending Prisma migrations before starting the API.
+    # Create or update the database tables before starting the API.
     startCommand: npx prisma migrate deploy && npm start
     healthCheckPath: /api/health
-    # Runs once after the first successful deploy: creates/resets the default
-    # ADMIN and GUARD accounts.
+    # Runs once after the first successful deploy: creates the ADMIN and GUARD
+    # accounts with the passwords below.
     initialDeployHook: npm run seed
     envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: FRONTEND_URL
+        value: https://aastu-gate.vercel.app
+      - key: JWT_SECRET
+        generateValue: true
       # Neon connection string (https://neon.com), with connection pooling off
       # because Prisma migrations need a direct connection.
       - key: DATABASE_URL
         sync: false
-      - key: JWT_SECRET
-        generateValue: true
-      - key: NODE_VERSION
-        value: "22"
       # Passwords for the first admin and guard accounts. Choose strong ones.
       - key: ADMIN_PASSWORD
         sync: false
       - key: GUARD_PASSWORD
         sync: false
-      # Comma-separated list of allowed frontend origins.
-      - key: FRONTEND_URL
-        sync: false
-      # Email delivery over HTTPS. Render's free tier blocks outbound SMTP, so
-      # use Resend (https://resend.com/api-keys). Verify your sending domain
-      # in Resend, then set EMAIL_FROM to an address on that domain.
+      # Email delivery (https://resend.com/api-keys). EMAIL_FROM must use a
+      # domain verified in Resend, or students will not receive their codes.
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM
         sync: false
-      # Optional SendGrid fallback (used when RESEND_API_KEY is not set).
-      - key: SENDGRID_API_KEY
-        sync: false
-      # SMTP fallback for local development only (blocked on Render free tier).
-      - key: SMTP_HOST
-        value: smtp.gmail.com
-      - key: SMTP_PORT
-        value: "587"
-      - key: SMTP_USER
-        sync: false
-      # For SMTP fallback, set SMTP_USER and SMTP_PASS in the Render dashboard
-      # and remove RESEND_API_KEY. SMTP_HOST and SMTP_PORT default to Gmail/587.
