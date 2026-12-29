@@ -31,12 +31,12 @@ function makeReqRes(body = {}) {
   return { req, res }
 }
 
-async function insertStudent({ id, username, name, department, email = null, isActivated = false }) {
+async function insertStudent({ id, username, name, department, email = null, photo = '/uploads/photos/test-student.jpg', isActivated = false }) {
   const uname = username || `auto-${crypto.randomUUID().slice(0, 8)}`
   await pool.query(
     `INSERT INTO "Student" ("id", "username", "name", "email", "photo", "department", "isActivated")
      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [id, uname, name, email, null, department, isActivated]
+    [id, uname, name, email, photo, department, isActivated]
   )
 }
 

@@ -88,7 +88,7 @@ export default function Register() {
         </form>
 
         <p style={styles.link}>
-          Already have an account? <Link to="/login">Sign in</Link>
+          Already have an account? <Link to="/login/signin">Sign in</Link>
         </p>
       </div>
     </AuthPageLayout>

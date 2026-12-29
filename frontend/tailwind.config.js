@@ -9,6 +9,7 @@ export default {
           gold: '#D4A017',
           slate: '#0B1F34',
         },
+        background: '#F8FAFC',
       },
       boxShadow: {
         glow: '0 30px 70px rgba(0, 59, 175, 0.18)',

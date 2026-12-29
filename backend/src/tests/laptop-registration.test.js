@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import crypto from 'crypto'
 import pool from '../lib/db.js'
 import { adminRegisterLaptop, notifyLaptopFound, recoverLaptop, reportLaptopSecurityStatus } from '../controllers/laptop.controller.js'
-import { logExit } from '../controllers/gate.controller.js'
+import { logExit, lookupStudent } from '../controllers/gate.controller.js'
 
 const createdLaptopIds = []
 const createdUserIds = []
@@ -60,92 +60,109 @@ afterEach(async () => {
   }
 })
 
+async function makeStudentWithoutAccount() {
+  const suffix = crypto.randomUUID().slice(0, 8)
+  const studentId = `ETS${suffix}/16`
+  await pool.query(
+    `INSERT INTO "Student" (id, username, name, department, "isActivated")
+     VALUES ($1, $2, $3, $4, false)`,
+    [studentId, `user_${suffix}`, `Pending Student ${suffix}`, 'Software Engineering']
+  )
+  createdStudentIds.push(studentId)
+  return { studentId, name: `Pending Student ${suffix}` }
+}
+
+function guardRegistration(body, file = null) {
+  const { req, res } = makeReqRes({
+    user: { id: crypto.randomUUID(), role: 'GUARD' },
+    body: { serialNumber: `SN-${crypto.randomUUID()}`, brand: 'Dell', model: 'Latitude', ...body },
+  })
+  req.file = file
+  return { req, res }
+}
+
 describe('guard laptop registration', () => {
-  it('requires name and phone for guard registrations', async () => {
+  it('takes the owner name from the student record, using only the ID', async () => {
     const { studentId } = await makeStudentUser()
-    const { req, res } = makeReqRes({
-      user: { id: crypto.randomUUID(), role: 'GUARD' },
-      body: {
-        studentId,
-        serialNumber: `SN-${crypto.randomUUID()}`,
-        brand: 'Dell',
-        model: 'Latitude',
-      },
-    })
-
-    await adminRegisterLaptop(req, res)
-
-    expect(res.statusCode).toBe(400)
-    expect(res.body.message).toBe('name and phone are required')
-  })
-
-  it('stores and returns guard-entered registrant contact fields', async () => {
-    const { studentId } = await makeStudentUser()
-    const serialNumber = `SN-${crypto.randomUUID()}`
-    const { req, res } = makeReqRes({
-      user: { id: crypto.randomUUID(), role: 'GUARD' },
-      body: {
-        name: '  Guard Entered Name  ',
-        phone: '  0912345678  ',
-        studentId,
-        serialNumber,
-        brand: 'HP',
-        model: 'EliteBook',
-      },
-    })
+    const { req, res } = guardRegistration({ studentId })
 
     await adminRegisterLaptop(req, res)
 
     expect(res.statusCode).toBe(201)
-    expect(res.body.laptop.registrant_name).toBe('Guard Entered Name')
-    expect(res.body.laptop.registrant_phone).toBe('0912345678')
     createdLaptopIds.push(res.body.laptop.id)
-
-    const dbRow = await pool.query(
-      `SELECT "registrantName", "registrantPhone" FROM "Laptop" WHERE id = $1`,
-      [res.body.laptop.id]
-    )
-    expect(dbRow.rows[0].registrantName).toBe('Guard Entered Name')
-    expect(dbRow.rows[0].registrantPhone).toBe('0912345678')
+    expect(res.body.laptop.owner_name).toMatch(/^Test Student /)
+    expect(res.body.laptop.registrant_name).toBe(res.body.laptop.owner_name)
+    expect(res.body.laptop.photo_url).toBeNull()
   })
 
-  it('creates a lightweight owner record when a guard registers a laptop for a student without an account', async () => {
-    const studentId = `Ets${crypto.randomUUID().slice(0, 6)}`
-    const { req, res } = makeReqRes({
-      user: { id: crypto.randomUUID(), role: 'GUARD' },
-      body: {
-        name: 'Bethel Guard Registrant',
-        phone: '+251966114216',
-        studentId,
-        serialNumber: `SN-${crypto.randomUUID()}`,
-        brand: 'Lenovo',
-        model: 'ThinkPad',
-      },
-    })
+  it('ignores a name sent by the client', async () => {
+    const { studentId } = await makeStudentUser()
+    const { req, res } = guardRegistration({ studentId, name: 'Someone Else' })
 
     await adminRegisterLaptop(req, res)
 
     expect(res.statusCode).toBe(201)
-    expect(res.body.laptop.owner_id).toBeTruthy()
-    expect(res.body.laptop.owner_name).toBe('Bethel Guard Registrant')
-    expect(res.body.laptop.student_id).toBe(studentId)
-    expect(res.body.laptop.registrant_phone).toBe('+251966114216')
+    createdLaptopIds.push(res.body.laptop.id)
+    expect(res.body.laptop.registrant_name).toMatch(/^Test Student /)
+  })
 
+  it('stores the laptop photo when the guard adds one', async () => {
+    const { studentId } = await makeStudentUser()
+    const { req, res } = guardRegistration({ studentId }, { filename: 'laptop.jpg' })
+
+    await adminRegisterLaptop(req, res)
+
+    expect(res.statusCode).toBe(201)
+    createdLaptopIds.push(res.body.laptop.id)
+    expect(res.body.laptop.photo_url).toBe('/uploads/laptops/laptop.jpg')
+  })
+
+  it('links a student who has not activated yet, typed in lowercase without the slash', async () => {
+    const { studentId, name } = await makeStudentWithoutAccount()
+    const { req, res } = guardRegistration({ studentId: ` ${studentId.toLowerCase().replace('/', '')} ` })
+
+    await adminRegisterLaptop(req, res)
+
+    expect(res.statusCode).toBe(201)
     createdLaptopIds.push(res.body.laptop.id)
     createdUserIds.push(res.body.laptop.owner_id)
-    createdStudentIds.push(studentId)
+    expect(res.body.laptop.student_id).toBe(studentId)
+    expect(res.body.laptop.owner_name).toBe(name)
 
-    const dbRow = await pool.query(
-      `SELECT l."ownerId", u.name, u."studentId", s."isActivated"
-       FROM "Laptop" l
-       JOIN "User" u ON l."ownerId" = u.id
-       JOIN "Student" s ON u."studentId" = s.id
-       WHERE l.id = $1`,
-      [res.body.laptop.id]
-    )
-    expect(dbRow.rows[0].name).toBe('Bethel Guard Registrant')
-    expect(dbRow.rows[0].studentId).toBe(studentId)
-    expect(dbRow.rows[0].isActivated).toBe(false)
+    const row = await pool.query(`SELECT "isActivated" FROM "Student" WHERE id = $1`, [studentId])
+    expect(row.rows[0].isActivated).toBe(false)
+  })
+
+  it('rejects an unknown ID and does not create a student for it', async () => {
+    const studentId = `ETS${crypto.randomUUID().slice(0, 8)}/16`
+    const { req, res } = guardRegistration({ studentId })
+
+    await adminRegisterLaptop(req, res)
+
+    expect(res.statusCode).toBe(404)
+    const row = await pool.query(`SELECT 1 FROM "Student" WHERE id = $1`, [studentId])
+    expect(row.rows).toHaveLength(0)
+  })
+})
+
+describe('guard student lookup', () => {
+  it('returns the student record and their laptops for an ID', async () => {
+    const { studentId } = await makeStudentUser()
+    const { req, res } = makeReqRes({ user: { role: 'GUARD' } })
+    req.query = { studentId: studentId.toLowerCase() }
+
+    await lookupStudent(req, res)
+
+    expect(res.statusCode).toBe(200)
+    expect(res.body.student).toMatchObject({ student_id: studentId, department: 'CS', is_activated: true })
+    expect(res.body.laptops).toEqual([])
+  })
+
+  it('returns 404 for an unknown ID', async () => {
+    const { req, res } = makeReqRes({ user: { role: 'GUARD' } })
+    req.query = { studentId: 'ETS999999999/99' }
+    await lookupStudent(req, res)
+    expect(res.statusCode).toBe(404)
   })
 })
 

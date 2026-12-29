@@ -2,11 +2,23 @@ import { useState, useEffect, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import API from '../api/axios'
-import AASTULogo from '../components/AASTULogo'
 import AuthPageLayout from '../components/AuthPageLayout'
 import { buildPhotoUrl } from '../utils/photoUrl'
 
-const INSTITUTIONAL_EMAIL_RE = /^[a-zA-Z]+\.[a-zA-Z]+@aastustudents?\.edu\.et$/
+const INSTITUTIONAL_EMAIL_RE = /^[a-zA-Z0-9._%+-]+@aastustudents?\.edu\.et$/
+// Allow-listed test emails that bypass the institutional-domain check.
+const TEST_EMAILS = new Set(['bethelberi@gmail.com'])
+
+const isTestEmail = (val) => {
+  const normalized = val.trim().toLowerCase()
+  return (
+    TEST_EMAILS.has(normalized) ||
+    (normalized.startsWith('bethelberi+') && normalized.endsWith('@gmail.com'))
+  )
+}
+
+const isAllowedEmail = (val) =>
+  INSTITUTIONAL_EMAIL_RE.test(val.trim()) || isTestEmail(val)
 
 // Step 1: Enter student ID + institutional email, sends OTP
 function StepIdAndEmail({ onSuccess }) {
@@ -17,36 +29,42 @@ function StepIdAndEmail({ onSuccess }) {
 
   // Email availability state: null | 'checking' | 'available' | 'taken' | 'not_institutional'
   const [emailStatus, setEmailStatus] = useState(null)
-  const debounceRef = useRef(null)
 
-  const handleEmailChange = (e) => {
-    const val = e.target.value
-    setEmail(val)
+  useEffect(() => {
     setEmailStatus(null)
-
-    clearTimeout(debounceRef.current)
-
-    if (!val || !INSTITUTIONAL_EMAIL_RE.test(val)) {
-      if (val && !INSTITUTIONAL_EMAIL_RE.test(val)) setEmailStatus('not_institutional')
-      return
+    const trimmedEmail = email.trim()
+    if (!trimmedEmail) return undefined
+    if (!isAllowedEmail(trimmedEmail)) {
+      setEmailStatus('not_institutional')
+      return undefined
     }
 
     setEmailStatus('checking')
-    debounceRef.current = setTimeout(async () => {
+    let cancelled = false
+    const timer = setTimeout(async () => {
       try {
-        const res = await API.get('/auth/check-email', { params: { email: val } })
-        setEmailStatus(res.data.available ? 'available' : (res.data.reason || 'taken'))
+        const res = await API.get('/auth/check-email', {
+          params: { email: trimmedEmail, student_id: studentId.trim() },
+        })
+        if (!cancelled) {
+          setEmailStatus(res.data.available ? 'available' : (res.data.reason || 'taken'))
+        }
       } catch {
-        setEmailStatus(null)
+        if (!cancelled) setEmailStatus(null)
       }
     }, 600)
-  }
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [email, studentId])
 
   const emailHint = () => {
-    if (emailStatus === 'checking') return { text: 'Checking availability…', color: '#888' }
-    if (emailStatus === 'available') return { text: '✓ Email is available', color: '#276749' }
-    if (emailStatus === 'taken') return { text: '✗ Email is already in use', color: '#e53e3e' }
-    if (emailStatus === 'not_institutional') return { text: 'Must be an @aastustudent.edu.et or @aastustudents.edu.et address', color: '#e53e3e' }
+    if (emailStatus === 'checking') return { text: 'Checking availability…', tone: '' }
+    if (emailStatus === 'available') return { text: 'Email is available', tone: 'is-ok' }
+    if (emailStatus === 'taken') return { text: 'Email is already in use', tone: 'is-bad' }
+    if (emailStatus === 'not_institutional') return { text: 'Must be an @aastustudent.edu.et or @aastustudents.edu.et address', tone: 'is-bad' }
     return null
   }
 
@@ -69,17 +87,18 @@ function StepIdAndEmail({ onSuccess }) {
 
   return (
     <>
-      <h1 style={styles.title}>Activate Account</h1>
-      <p style={styles.subtitle}>Enter your student ID and institutional email to get started</p>
+      <h1>Activate Account</h1>
+      <p className="auth-card__sub">Enter your student ID and institutional email to get started</p>
 
-      {error && <div style={styles.error} role="alert">{error}</div>}
+      {error && <div className="auth-alert" role="alert">{error}</div>}
 
       <form onSubmit={handleSubmit}>
-        <div style={styles.field}>
-          <label style={styles.label}>Student ID</label>
+        <div className="auth-field">
+          <label htmlFor="f-student-id">Student ID</label>
           <input
-            className="auth-input"
-            style={styles.input}
+            id="f-student-id"
+            autoCapitalize="characters"
+            spellCheck="false"
             type="text"
             value={studentId}
             onChange={e => setStudentId(e.target.value)}
@@ -87,35 +106,33 @@ function StepIdAndEmail({ onSuccess }) {
             required
           />
         </div>
-        <div style={styles.field}>
-          <label style={styles.label}>Institutional Email</label>
+        <div className="auth-field">
+          <label htmlFor="f-institutional-email">Institutional Email</label>
           <input
-            className="auth-input"
-            style={{
-              ...styles.input,
-              borderColor: emailStatus === 'available' ? '#38a169'
-                : (emailStatus === 'taken' || emailStatus === 'not_institutional') ? '#e53e3e'
-                : undefined,
-            }}
+            id="f-institutional-email"
+            className={hint?.tone || undefined}
+            aria-describedby={hint ? 'activate-email-hint' : undefined}
+            autoComplete="email"
+            autoCapitalize="none"
             type="email"
             value={email}
-            onChange={handleEmailChange}
+            onChange={e => setEmail(e.target.value)}
             placeholder="firstname.fathername@aastustudent(s).edu.et"
             required
           />
           {hint && (
-            <p style={{ margin: '6px 0 0', fontSize: '13px', color: hint.color }}>
+            <p id="activate-email-hint" className={`auth-hint ${hint.tone}`}>
               {hint.text}
             </p>
           )}
         </div>
-        <button style={{ ...styles.button, opacity: submitBlocked ? 0.6 : 1 }} type="submit" disabled={submitBlocked}>
+        <button className="pub-btn pub-btn--royal pub-btn--full" type="submit" disabled={submitBlocked}>
           {loading ? 'Sending code...' : 'Send Verification Code'}
         </button>
       </form>
 
-      <p style={styles.link}>
-        Already activated? <Link to="/login">Sign in</Link>
+      <p className="auth-links">
+        Already activated? <Link to="/login/signin">Sign in</Link>
       </p>
     </>
   )
@@ -187,20 +204,21 @@ function StepOtpInput({ studentId, email, onSuccess }) {
 
   return (
     <>
-      <h1 style={styles.title}>Enter Verification Code</h1>
-      <p style={styles.subtitle}>
+      <h1>Enter Verification Code</h1>
+      <p className="auth-card__sub">
         We sent a 6-digit code to <strong>{email}</strong>
       </p>
 
-      {error && <div style={styles.error} role="alert">{error}</div>}
-      {resendMsg && <div style={styles.success}>{resendMsg}</div>}
+      {error && <div className="auth-alert" role="alert">{error}</div>}
+      {resendMsg && <div className="auth-alert auth-alert--ok" role="status">{resendMsg}</div>}
 
       <form onSubmit={handleSubmit}>
-        <div style={styles.field}>
-          <label style={styles.label}>Verification Code</label>
+        <div className="auth-field">
+          <label htmlFor="f-verification-code">Verification Code</label>
           <input
-            className="auth-input"
-            style={styles.input}
+            id="f-verification-code"
+            className="auth-code"
+            autoComplete="one-time-code"
             type="text"
             inputMode="numeric"
             maxLength={6}
@@ -210,13 +228,13 @@ function StepOtpInput({ studentId, email, onSuccess }) {
             required
           />
         </div>
-        <button style={styles.button} type="submit" disabled={loading}>
+        <button className="pub-btn pub-btn--royal pub-btn--full" type="submit" disabled={loading}>
           {loading ? 'Verifying...' : 'Submit'}
         </button>
       </form>
 
       <button
-        style={styles.resendButton}
+        className="pub-btn pub-btn--outline pub-btn--full"
         onClick={handleResend}
         disabled={resending || cooldown > 0}
         type="button"
@@ -227,38 +245,41 @@ function StepOtpInput({ studentId, email, onSuccess }) {
   )
 }
 
-// Step 3: Confirm identity — shows photo, name, department
+// Step 3: Confirm that the record found for this ID is really the student's
 function StepConfirmIdentity({ student, onConfirm }) {
   const photoSrc = buildPhotoUrl(student.photo)
+  const [photoFailed, setPhotoFailed] = useState(false)
 
   return (
     <>
-      <h1 style={styles.title}>Confirm Your Identity</h1>
-      <p style={styles.subtitle}>Is this you? Review your details before continuing.</p>
+      <h1>Confirm Your Identity</h1>
+      <p className="auth-card__sub">
+        This is the record the university has for {student.student_id}. Check that it is yours.
+      </p>
 
-      <div style={styles.identityCard}>
-        {photoSrc ? (
+      <div className="auth-identity">
+        {photoSrc && !photoFailed ? (
           <img
             src={photoSrc}
             alt={`${student.name} profile`}
-            style={styles.photo}
+            className="auth-identity__photo"
+            onError={() => setPhotoFailed(true)}
           />
         ) : (
-          <div style={styles.photoPlaceholder} aria-label="No photo available">
-            <span style={styles.photoInitial}>
-              {student.name ? student.name.charAt(0).toUpperCase() : '?'}
-            </span>
+          <div className="auth-identity__photo" role="img" aria-label="No photo available">
+            {student.name ? student.name.charAt(0).toUpperCase() : '?'}
           </div>
         )}
-        <div style={styles.identityDetails}>
-          <p style={styles.identityName}>{student.name}</p>
-          <p style={styles.identityMeta}>{student.department}</p>
-        </div>
+        <p className="auth-identity__name">{student.name}</p>
+        <p className="auth-identity__meta">{student.department}</p>
       </div>
 
-      <button style={styles.button} onClick={onConfirm}>
+      <button type="button" className="pub-btn pub-btn--royal pub-btn--full" onClick={onConfirm}>
         Confirm &amp; Continue
       </button>
+      <p className="auth-hint">
+        Something wrong? Ask the campus security office to correct your record before you continue.
+      </p>
     </>
   )
 }
@@ -301,17 +322,18 @@ function StepSetPassword({ student, otpToken }) {
 
   return (
     <>
-      <h1 style={styles.title}>Set Your Password</h1>
-      <p style={styles.subtitle}>Choose a secure password for your account</p>
+      <h1>Set Your Password</h1>
+      <p className="auth-card__sub">Use at least 6 characters. You will sign in with it every time.</p>
 
-      {error && <div style={styles.error} role="alert">{error}</div>}
+      {error && <div className="auth-alert" role="alert">{error}</div>}
 
       <form onSubmit={handleSubmit}>
-        <div style={styles.field}>
-          <label style={styles.label}>Password</label>
+        <div className="auth-field">
+          <label htmlFor="f-password">Password</label>
           <input
-            className="auth-input"
-            style={styles.input}
+            id="f-password"
+            autoComplete="new-password"
+            minLength={6}
             type="password"
             value={password}
             onChange={e => setPassword(e.target.value)}
@@ -319,11 +341,12 @@ function StepSetPassword({ student, otpToken }) {
             required
           />
         </div>
-        <div style={styles.field}>
-          <label style={styles.label}>Confirm Password</label>
+        <div className="auth-field">
+          <label htmlFor="f-confirm-password">Confirm Password</label>
           <input
-            className="auth-input"
-            style={styles.input}
+            id="f-confirm-password"
+            autoComplete="new-password"
+            minLength={6}
             type="password"
             value={confirmPassword}
             onChange={e => setConfirmPassword(e.target.value)}
@@ -331,7 +354,7 @@ function StepSetPassword({ student, otpToken }) {
             required
           />
         </div>
-        <button style={styles.button} type="submit" disabled={loading}>
+        <button className="pub-btn pub-btn--royal pub-btn--full" type="submit" disabled={loading}>
           {loading ? 'Activating...' : 'Activate Account'}
         </button>
       </form>
@@ -360,29 +383,17 @@ export default function Activate() {
     setStep(3)
   }
 
-  const handleConfirm = () => {
-    setStep(4)
-  }
 
   return (
     <AuthPageLayout>
-      <div style={styles.card}>
-        <div style={styles.logoContainer}>
-          <AASTULogo orientation="stacked" showText tone="onLight" />
-        </div>
-
-        {/* 4-dot step indicator */}
-        <div style={styles.stepIndicator}>
-          {[1, 2, 3, 4].map(n => (
-            <div
-              key={n}
-              style={{
-                ...styles.stepDot,
-                ...(step === n ? styles.stepDotActive : {}),
-                ...(step > n ? styles.stepDotDone : {}),
-              }}
-            />
-          ))}
+      <div className="auth-card">
+        <div className="auth-progress">
+          <p className="auth-progress__label">Step {step} of 4</p>
+          <div className="auth-progress__bar" aria-hidden="true">
+            {[1, 2, 3, 4].map(n => (
+              <span key={n} className={step >= n ? 'is-done' : ''} />
+            ))}
+          </div>
         </div>
 
         {step === 1 && (
@@ -396,7 +407,7 @@ export default function Activate() {
           />
         )}
         {step === 3 && (
-          <StepConfirmIdentity student={studentData} onConfirm={handleConfirm} />
+          <StepConfirmIdentity student={studentData} onConfirm={() => setStep(4)} />
         )}
         {step === 4 && (
           <StepSetPassword student={studentData} otpToken={studentData.otpToken} />
@@ -404,175 +415,4 @@ export default function Activate() {
       </div>
     </AuthPageLayout>
   )
-}
-
-const styles = {
-  card: {
-    backgroundColor: 'rgba(255,255,255,0.98)',
-    padding: '40px 36px 36px',
-    borderRadius: '20px',
-    boxShadow: '0 24px 64px rgba(0,0,0,0.28), 0 0 0 1px rgba(255,255,255,0.08)',
-    width: '100%',
-    maxWidth: '420px',
-    animation: 'fadeIn 0.5s ease-out',
-    borderTop: '4px solid #D4A017',
-  },
-  logoContainer: {
-    display: 'flex',
-    justifyContent: 'center',
-    marginBottom: '20px',
-  },
-  stepIndicator: {
-    display: 'flex',
-    justifyContent: 'center',
-    gap: '10px',
-    marginBottom: '28px',
-  },
-  stepDot: {
-    width: '10px',
-    height: '10px',
-    borderRadius: '50%',
-    backgroundColor: '#e0e0e0',
-    transition: 'background-color 0.3s',
-  },
-  stepDotActive: {
-    backgroundColor: '#0033A0',
-  },
-  stepDotDone: {
-    backgroundColor: '#D4A017',
-  },
-  title: {
-    margin: '0 0 8px',
-    fontSize: '24px',
-    fontWeight: '700',
-    color: '#0033A0',
-    textAlign: 'center',
-    letterSpacing: '-0.02em',
-  },
-  subtitle: {
-    margin: '0 0 24px',
-    fontSize: '14px',
-    color: '#5c6570',
-    textAlign: 'center',
-    lineHeight: 1.45,
-  },
-  error: {
-    backgroundColor: '#fff0f0',
-    color: '#e53e3e',
-    padding: '12px 16px',
-    borderRadius: '10px',
-    marginBottom: '20px',
-    fontSize: '14px',
-    border: '1px solid #ffcdd2',
-  },
-  success: {
-    backgroundColor: '#f0fff4',
-    color: '#276749',
-    padding: '12px 16px',
-    borderRadius: '10px',
-    marginBottom: '20px',
-    fontSize: '14px',
-    border: '1px solid #c6f6d5',
-  },
-  field: { marginBottom: '20px' },
-  label: {
-    display: 'block',
-    marginBottom: '8px',
-    fontSize: '14px',
-    fontWeight: '600',
-    color: '#333',
-  },
-  input: {
-    width: '100%',
-    padding: '12px 16px',
-    borderRadius: '10px',
-    border: '2px solid #e0e0e0',
-    fontSize: '14px',
-    outline: 'none',
-    transition: 'all 0.3s',
-    boxSizing: 'border-box',
-  },
-  button: {
-    width: '100%',
-    padding: '14px',
-    background: 'linear-gradient(135deg, #0033A0 0%, #002080 100%)',
-    color: '#fff',
-    border: 'none',
-    borderRadius: '10px',
-    fontSize: '16px',
-    fontWeight: '600',
-    cursor: 'pointer',
-    marginTop: '8px',
-    transition: 'transform 0.2s, box-shadow 0.2s',
-  },
-  resendButton: {
-    width: '100%',
-    padding: '12px',
-    background: 'transparent',
-    color: '#0033A0',
-    border: '2px solid #0033A0',
-    borderRadius: '10px',
-    fontSize: '14px',
-    fontWeight: '600',
-    cursor: 'pointer',
-    marginTop: '12px',
-    transition: 'background 0.2s',
-  },
-  link: {
-    textAlign: 'center',
-    marginTop: '24px',
-    fontSize: '14px',
-    color: '#666',
-  },
-  identityCard: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '16px',
-    backgroundColor: '#f8f9ff',
-    border: '2px solid #e8ecff',
-    borderRadius: '12px',
-    padding: '16px',
-    marginBottom: '24px',
-  },
-  photo: {
-    width: '72px',
-    height: '72px',
-    borderRadius: '50%',
-    objectFit: 'cover',
-    flexShrink: 0,
-    border: '3px solid #0033A0',
-  },
-  photoPlaceholder: {
-    width: '72px',
-    height: '72px',
-    borderRadius: '50%',
-    backgroundColor: '#0033A0',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  photoInitial: {
-    color: '#fff',
-    fontSize: '28px',
-    fontWeight: '700',
-  },
-  identityDetails: {
-    flex: 1,
-    minWidth: 0,
-  },
-  identityName: {
-    margin: '0 0 4px',
-    fontSize: '16px',
-    fontWeight: '700',
-    color: '#0033A0',
-  },
-  identityMeta: {
-    margin: '0 0 2px',
-    fontSize: '13px',
-    color: '#5c6570',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
 }

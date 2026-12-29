@@ -23,7 +23,7 @@ export default function VerifyEmail() {
     try {
       await API.post('/auth/verify-email', { email, code })
       setSuccess('Email verified! Redirecting to login...')
-      setTimeout(() => navigate('/login'), 2000)
+      setTimeout(() => navigate('/login/signin'), 2000)
     } catch (err) {
       setError(err.response?.data?.message || 'Verification failed')
     } finally {
@@ -85,7 +85,7 @@ export default function VerifyEmail() {
         </button>
 
         <p style={styles.link}>
-          <Link to="/login">Back to login</Link>
+          <Link to="/login/signin">Back to login</Link>
         </p>
       </div>
     </AuthPageLayout>

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import API from '../api/axios'
-import AASTULogo from '../components/AASTULogo'
 import AuthPageLayout from '../components/AuthPageLayout'
 
 export default function ForgotPassword() {
@@ -35,7 +34,7 @@ export default function ForgotPassword() {
     setError('')
     try {
       await API.post('/auth/reset-password', { email, code, newPassword })
-      navigate('/login', { state: { message: 'Password reset successfully. You can now log in.' } })
+      navigate('/login/signin', { state: { message: 'Password reset successfully. You can now log in.' } })
     } catch (err) {
       setError(err.response?.data?.message || 'Something went wrong')
     } finally {
@@ -45,58 +44,58 @@ export default function ForgotPassword() {
 
   return (
     <AuthPageLayout>
-      <div style={styles.card}>
-        <div style={styles.logoContainer}>
-          <AASTULogo orientation="stacked" showText tone="onLight" />
-        </div>
-
+      <div className="auth-card">
         {step === 'email' ? (
           <>
-            <h1 style={styles.title}>Forgot Password</h1>
-            <p style={styles.subtitle}>Enter your personal email to receive a reset code</p>
-            {error && <div style={styles.error}>{error}</div>}
+            <h1>Forgot Password</h1>
+            <p className="auth-card__sub">Enter your registered email or student ID to receive a reset code</p>
+            {error && <div className="auth-alert" role="alert">{error}</div>}
             <form onSubmit={handleSendCode}>
-              <div style={styles.field}>
-                <label style={styles.label}>Personal Email</label>
+              <div className="auth-field">
+                <label htmlFor="f-email-or-student-id">Email or Student ID</label>
                 <input
-                  className="auth-input"
-                  style={styles.input}
-                  type="email"
+                  id="f-email-or-student-id"
+                  autoCapitalize="none"
+                  spellCheck="false"
+                  type="text"
                   value={email}
                   onChange={e => setEmail(e.target.value)}
-                  placeholder="your.personal@email.com"
+                  placeholder="your.email@aastustudent.edu.et or ETS023/15"
                   required
                 />
               </div>
-              <button style={styles.button} type="submit" disabled={loading}>
+              <button className="pub-btn pub-btn--royal pub-btn--full" type="submit" disabled={loading}>
                 {loading ? 'Sending...' : 'Send Reset Code'}
               </button>
             </form>
           </>
         ) : (
           <>
-            <h1 style={styles.title}>Enter Reset Code</h1>
-            <p style={styles.subtitle}>Check your personal email for the 6-digit code</p>
-            {error && <div style={styles.error}>{error}</div>}
+            <h1>Enter Reset Code</h1>
+            <p className="auth-card__sub">Check your registered email for the 6-digit code</p>
+            {error && <div className="auth-alert" role="alert">{error}</div>}
             <form onSubmit={handleReset}>
-              <div style={styles.field}>
-                <label style={styles.label}>Reset Code</label>
+              <div className="auth-field">
+                <label htmlFor="f-reset-code">Reset Code</label>
                 <input
-                  className="auth-input"
-                  style={styles.input}
+                  id="f-reset-code"
+                  className="auth-code"
+                  autoComplete="one-time-code"
                   type="text"
                   value={code}
-                  onChange={e => setCode(e.target.value)}
-                  placeholder="6-digit code"
+                  onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
+                  placeholder="123456"
+                  inputMode="numeric"
                   maxLength={6}
                   required
                 />
               </div>
-              <div style={styles.field}>
-                <label style={styles.label}>New Password</label>
+              <div className="auth-field">
+                <label htmlFor="f-new-password">New Password</label>
                 <input
-                  className="auth-input"
-                  style={styles.input}
+                  id="f-new-password"
+                  autoComplete="new-password"
+                  minLength={6}
                   type="password"
                   value={newPassword}
                   onChange={e => setNewPassword(e.target.value)}
@@ -104,11 +103,12 @@ export default function ForgotPassword() {
                   required
                 />
               </div>
-              <div style={styles.field}>
-                <label style={styles.label}>Confirm Password</label>
+              <div className="auth-field">
+                <label htmlFor="f-confirm-password">Confirm Password</label>
                 <input
-                  className="auth-input"
-                  style={styles.input}
+                  id="f-confirm-password"
+                  autoComplete="new-password"
+                  minLength={6}
                   type="password"
                   value={confirm}
                   onChange={e => setConfirm(e.target.value)}
@@ -116,44 +116,22 @@ export default function ForgotPassword() {
                   required
                 />
               </div>
-              <button style={styles.button} type="submit" disabled={loading}>
+              <button className="pub-btn pub-btn--royal pub-btn--full" type="submit" disabled={loading}>
                 {loading ? 'Resetting...' : 'Reset Password'}
               </button>
             </form>
-            <p style={styles.link}>
-              <button style={styles.textBtn} onClick={() => { setStep('email'); setError('') }}>
-                ← Resend code
+            <p className="auth-links">
+              <button type="button" onClick={() => { setStep('email'); setError('') }}>
+                Resend code
               </button>
             </p>
           </>
         )}
 
-        <p style={styles.link}>
-          <Link to="/login">← Back to Login</Link>
+        <p className="auth-links">
+          <Link to="/login/signin">Back to sign in</Link>
         </p>
       </div>
     </AuthPageLayout>
   )
-}
-
-const styles = {
-  card: {
-    backgroundColor: 'rgba(255,255,255,0.98)',
-    padding: '40px 36px 36px',
-    borderRadius: '20px',
-    boxShadow: '0 24px 64px rgba(0,0,0,0.28)',
-    width: '100%',
-    maxWidth: '420px',
-    borderTop: '4px solid #D4A017',
-  },
-  logoContainer: { display: 'flex', justifyContent: 'center', marginBottom: '28px' },
-  title: { margin: '0 0 8px', fontSize: '26px', fontWeight: '700', color: '#0033A0', textAlign: 'center' },
-  subtitle: { margin: '0 0 28px', fontSize: '14px', color: '#5c6570', textAlign: 'center', lineHeight: 1.45 },
-  error: { backgroundColor: '#fff0f0', color: '#e53e3e', padding: '12px 16px', borderRadius: '10px', marginBottom: '20px', fontSize: '14px' },
-  field: { marginBottom: '20px' },
-  label: { display: 'block', marginBottom: '8px', fontSize: '14px', fontWeight: '600', color: '#333' },
-  input: { width: '100%', padding: '12px 16px', borderRadius: '10px', border: '2px solid #e0e0e0', fontSize: '14px', outline: 'none', boxSizing: 'border-box' },
-  button: { width: '100%', padding: '14px', background: 'linear-gradient(135deg, #0033A0 0%, #002080 100%)', color: '#fff', border: 'none', borderRadius: '10px', fontSize: '16px', fontWeight: '600', cursor: 'pointer', marginTop: '8px' },
-  link: { textAlign: 'center', marginTop: '24px', fontSize: '14px', color: '#666' },
-  textBtn: { background: 'none', border: 'none', color: '#0033A0', cursor: 'pointer', fontSize: '14px', padding: 0 },
 }

@@ -155,16 +155,118 @@ export const updateStudent = async (req, res) => {
 
 export const deleteStudent = async (req, res) => {
   const { id } = req.params
+  const client = await pool.connect()
   try {
-    const result = await pool.query(
-      `DELETE FROM "Student" WHERE "id" = $1 RETURNING "id"`,
+    await client.query('BEGIN')
+
+    // 1. Find the Student to get their email if they are activated
+    const studentCheckRes = await client.query(
+      'SELECT "email" FROM "Student" WHERE "id" = $1',
       [id]
     )
-    if (!result.rows[0]) return res.status(404).json({ message: 'Student not found' })
-    res.json({ message: 'Student deleted' })
+    if (studentCheckRes.rows.length === 0) {
+      await client.query('ROLLBACK')
+      return res.status(404).json({ message: 'Student not found' })
+    }
+    const studentEmail = studentCheckRes.rows[0].email
+
+    // 2. Find User record(s) associated with this Student ID or email
+    const userRes = studentEmail
+      ? await client.query(
+          'SELECT "id" FROM "User" WHERE "studentId" = $1 OR LOWER("email") = LOWER($2)',
+          [id, studentEmail]
+        )
+      : await client.query('SELECT "id" FROM "User" WHERE "studentId" = $1', [id])
+
+    for (const user of userRes.rows) {
+      const userId = user.id
+
+      // 3. Handle Laptop dependencies
+      const laptopRes = await client.query(
+        'SELECT "id" FROM "Laptop" WHERE "ownerId" = $1',
+        [userId]
+      )
+      const laptopIds = laptopRes.rows.map((row) => row.id)
+
+      if (laptopIds.length > 0) {
+        await client.query(
+          'DELETE FROM "laptop_update_requests" WHERE "laptopId" = ANY($1)',
+          [laptopIds]
+        )
+        await client.query(
+          'DELETE FROM "laptop_transfer_logs" WHERE "laptopId" = ANY($1)',
+          [laptopIds]
+        )
+        await client.query(
+          'UPDATE "GateLog" SET "laptopId" = NULL WHERE "laptopId" = ANY($1)',
+          [laptopIds]
+        )
+        await client.query(
+          'DELETE FROM "lost_stolen_audit_logs" WHERE "laptopId" = ANY($1)',
+          [laptopIds]
+        )
+        await client.query(
+          'DELETE FROM "Notification" WHERE "laptopId" = ANY($1)',
+          [laptopIds]
+        )
+        await client.query('DELETE FROM "Laptop" WHERE "id" = ANY($1)', [laptopIds])
+      }
+
+      // 4. Handle other User dependencies (where user is the actor)
+      await client.query(
+        'UPDATE "laptop_update_requests" SET "reviewedById" = NULL WHERE "reviewedById" = $1',
+        [userId]
+      )
+      await client.query(
+        'DELETE FROM "laptop_update_requests" WHERE "studentId" = $1',
+        [userId]
+      )
+      await client.query(
+        'DELETE FROM "laptop_transfer_logs" WHERE "fromUserId" = $1 OR "toUserId" = $1 OR "transferredById" = $1',
+        [userId]
+      )
+
+      // GateLog.scannedById and GuestPass.registeredById are NOT NULL FKs, so
+      // dependent rows cannot be nullified safely.
+      await client.query('DELETE FROM "GateLog" WHERE "scannedById" = $1', [userId])
+      await client.query(
+        `UPDATE "GateLog" SET "guestPassId" = NULL
+         WHERE "guestPassId" IN (SELECT "id" FROM "GuestPass" WHERE "registeredById" = $1)`,
+        [userId]
+      )
+      await client.query('DELETE FROM "GuestPass" WHERE "registeredById" = $1', [userId])
+
+      // Nullable verifier references on laptops
+      await client.query(
+        'UPDATE "Laptop" SET "verifiedById" = NULL WHERE "verifiedById" = $1',
+        [userId]
+      )
+
+      // Notifications referencing this user as guard
+      await client.query('DELETE FROM "Notification" WHERE "guardId" = $1', [userId])
+
+      // 5. Delete the User record
+      await client.query('DELETE FROM "User" WHERE "id" = $1', [userId])
+    }
+
+    // 6. Delete the Student record
+    const result = await client.query(
+      'DELETE FROM "Student" WHERE "id" = $1 RETURNING "id"',
+      [id]
+    )
+    if (!result.rows[0]) {
+      await client.query('ROLLBACK')
+      return res.status(404).json({ message: 'Student not found' })
+    }
+
+    await client.query('COMMIT')
+    res.json({ message: 'Student and associated user account deleted. Email and ID are now reusable.' })
   } catch (err) {
+    await client.query('ROLLBACK')
     console.error('DELETE STUDENT ERROR:', err)
     res.status(500).json({ message: 'Server error', error: err.message })
+  } finally {
+    client.release()
   }
 }
 
@@ -222,22 +324,21 @@ export const uploadStudentPhotos = async (req, res) => {
 
       const storedFileName = `${username}${ext}`
       const destination = path.join(PHOTO_UPLOAD_DIR, storedFileName)
-      if (fs.existsSync(destination)) {
-        summary.skippedDuplicate++
-        summary.skipped.push({ file: entry.path, reason: 'Photo already exists' })
-        continue
-      }
+      // Validate in a temporary file first, so a bad upload never damages the
+      // photo that is already in place. A valid one replaces it.
+      const pending = `${destination}.${process.pid}-${Date.now()}.tmp`
 
       try {
         await new Promise((resolve, reject) => {
           entry
             .stream()
-            .pipe(fs.createWriteStream(destination, { flags: 'wx' }))
+            .on('error', reject)
+            .pipe(fs.createWriteStream(pending, { flags: 'wx' }))
             .on('finish', resolve)
             .on('error', reject)
         })
 
-        const header = await fsp.open(destination, 'r')
+        const header = await fsp.open(pending, 'r')
           .then(async fileHandle => {
             const buffer = Buffer.alloc(12)
             const { bytesRead } = await fileHandle.read(buffer, 0, 12, 0)
@@ -246,11 +347,13 @@ export const uploadStudentPhotos = async (req, res) => {
           })
 
         if (!hasValidImageSignature(header, ext)) {
-          await fsp.rm(destination, { force: true })
+          await fsp.rm(pending, { force: true })
           summary.skippedNonImage++
           summary.skipped.push({ file: entry.path, reason: 'Invalid image file' })
           continue
         }
+
+        await fsp.rename(pending, destination)
 
         const photoPath = `${PUBLIC_PHOTO_DIR}/${storedFileName}`
         await pool.query(
@@ -261,6 +364,7 @@ export const uploadStudentPhotos = async (req, res) => {
         summary.matched++
         summary.updated.push({ username, photo: photoPath })
       } catch (err) {
+        await fsp.rm(pending, { force: true }).catch(() => {})
         summary.failed++
         summary.skipped.push({ file: entry.path, reason: err.message })
       }

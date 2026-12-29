@@ -50,7 +50,7 @@ async function submitStep1(container) {
     target: { value: EMAIL },
   })
   await waitFor(() => expect(API.get).toHaveBeenCalledWith('/auth/check-email', {
-    params: { email: EMAIL },
+    params: { email: EMAIL, student_id: STUDENT_ID },
   }))
   await waitFor(() =>
     expect(view.getByRole('button', { name: /send verification code/i })).not.toBeDisabled()
@@ -76,6 +76,12 @@ const verifyOtpResponse = {
   department: 'CS',
   username: 'ETS02315',
   photo: null,
+}
+
+async function confirmIdentity(container) {
+  await act(async () => {
+    fireEvent.click(within(container).getByRole('button', { name: /confirm/i }))
+  })
 }
 
 // Testing Library collapses runs of whitespace when matching element text, so
@@ -242,14 +248,31 @@ describe('Activate wizard step flow', () => {
     submitOtp(container)
 
     await waitFor(() => within(container).getByRole('button', { name: /confirm/i }))
-    fireEvent.click(within(container).getByRole('button', { name: /confirm/i }))
-
+    await confirmIdentity(container)
 
     await waitFor(() => {
       expect(within(container).getByText('Set Your Password')).toBeInTheDocument()
       // No email field in Step 4
       expect(within(container).queryByPlaceholderText(EMAIL_PLACEHOLDER)).not.toBeInTheDocument()
     })
+  })
+
+  it('never asks the student for a photo, even when the record has none', async () => {
+    API.post
+      .mockResolvedValueOnce({ data: { message: 'OTP sent' } })
+      .mockResolvedValueOnce({ data: { ...verifyOtpResponse, photo: null } })
+
+    const container = renderActivate()
+    await submitStep1(container)
+    submitOtp(container)
+
+    await waitFor(() => within(container).getByRole('button', { name: /confirm/i }))
+    expect(container.querySelector('input[type="file"]')).toBeNull()
+    expect(within(container).queryByText(/upload/i)).not.toBeInTheDocument()
+
+    await confirmIdentity(container)
+    expect(within(container).getByText('Set Your Password')).toBeInTheDocument()
+    expect(API.post).toHaveBeenCalledTimes(2)
   })
 
   it('Step 4 shows inline error when passwords do not match without calling API', async () => {
@@ -262,8 +285,7 @@ describe('Activate wizard step flow', () => {
     submitOtp(container)
 
     await waitFor(() => within(container).getByRole('button', { name: /confirm/i }))
-    fireEvent.click(within(container).getByRole('button', { name: /confirm/i }))
-
+    await confirmIdentity(container)
 
     await waitFor(() => within(container).getByText('Set Your Password'))
 
@@ -294,8 +316,7 @@ describe('Activate wizard step flow', () => {
     submitOtp(container)
 
     await waitFor(() => within(container).getByRole('button', { name: /confirm/i }))
-    fireEvent.click(within(container).getByRole('button', { name: /confirm/i }))
-
+    await confirmIdentity(container)
 
     await waitFor(() => within(container).getByText('Set Your Password'))
 

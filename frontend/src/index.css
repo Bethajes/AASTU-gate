@@ -1,11 +1,9 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,100..900;1,100..900&family=Poppins:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 * {
@@ -22,7 +20,8 @@ body {
   min-height: 100vh;
   font-family: 'Poppins', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
   background: #f0f4ff;
-  color: #e2e8f0;
+  color: #17243a;
+  -webkit-text-size-adjust: 100%;
 }
 
 /* Subtle ambient glow only on dashboard pages (not login) */
@@ -48,16 +47,16 @@ select {
 }
 
 ::-webkit-scrollbar-track {
-  background: #08101b;
+  background: #e8edf6;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2f61c6;
+  background: #9db2d8;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #1344b4;
+  background: #6f8cc4;
 }
 
 @keyframes fadeIn {
@@ -89,45 +88,49 @@ select {
   animation: spin 1s linear infinite;
 }
 
-.auth-brand-link:focus-visible {
-  outline: 2px solid #d4a017;
-  outline-offset: 3px;
-  border-radius: 8px;
-}
-
-.auth-shell-main a {
-  color: #93c5fd;
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.auth-shell-main a:hover {
-  color: #facc15;
-  text-decoration: underline;
-}
-
-.auth-shell-main a:focus-visible {
-  outline: 2px solid #d4a017;
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid #073daa;
   outline-offset: 2px;
-  border-radius: 4px;
 }
 
-.auth-input:focus-visible {
-  outline: none;
-  border-color: #3b82f6 !important;
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
-}
-
-/* Login split-panel: stack vertically on small screens */
-@media (max-width: 768px) {
-  .login-hero {
-    order: 2;
-    flex: 1 1 100% !important;
-    min-width: 100% !important;
+/* iOS Safari zooms the page when a focused field is smaller than 16px. */
+@media (max-width: 767px) {
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px !important;
   }
 }
 
-/* Activate button hover */
-a[style*="border: 1.5px solid #0033A0"]:hover {
-  background: rgba(0, 51, 160, 0.06) !important;
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Shared controls for dialogs and admin forms */
+@layer components {
+  .ui-btn {
+    @apply min-h-[44px] px-4 inline-flex items-center justify-center gap-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .ui-btn-primary { @apply bg-aastu-blue text-white hover:bg-blue-800; }
+  .ui-btn-plain { @apply bg-white border border-slate-300 text-slate-700 hover:bg-slate-50; }
+  .ui-btn-danger { @apply bg-rose-700 text-white hover:bg-rose-800; }
+  .ui-icon-btn {
+    @apply w-11 h-11 grid place-items-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40;
+  }
+  .ui-label { @apply block mb-1.5 text-sm font-semibold text-slate-700; }
+  .ui-input {
+    @apply w-full min-h-[46px] px-3.5 rounded-lg border border-slate-300 bg-white text-slate-800 placeholder:text-slate-500;
+  }
+  .ui-input[aria-invalid='true'] { @apply border-rose-600; }
+  .ui-error { @apply block mt-1.5 text-sm font-medium text-rose-700; }
 }

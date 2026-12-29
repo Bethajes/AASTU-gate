@@ -1,54 +1,302 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
-import { useNavigate } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
+import jsQR from 'jsqr'
+import AASTUHeader from '../components/AASTUHeader'
 import AASTUFooter from '../components/AASTUFooter'
+import { useSocket } from '../context/SocketContext'
 import { buildPhotoUrl } from '../utils/photoUrl'
-import API from '../api/axios'
+import SafeImage from '../components/ui/SafeImage'
+import PhotoPicker from '../components/ui/PhotoPicker'
+import { formatGateCode } from '../utils/laptopStatus'
 import {
   lookupLaptop,
+  lookupStudent,
+  registerStudentLaptop,
   verifyLaptop,
   logEntry,
   logExit,
   blockLaptop,
   fetchLogs,
+  fetchTodayStats,
+  fetchNotifications,
+  markNotificationsRead,
   registerGuest,
   guestEntry,
   guestExit,
 } from '../api/gate'
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+// ─── Brand tokens ────────────────────────────────────────────────────────────
 
-function statusStyle(status) {
-  switch (status) {
-    case 'VERIFIED': return { backgroundColor: '#e6ffed', color: '#2e7d32' }
-    case 'BLOCKED':  return { backgroundColor: '#ffebee', color: '#c62828' }
-    default:         return { backgroundColor: '#fff3e0', color: '#e65100' }
-  }
+const C = {
+  navy: '#0033A0',
+  navyDark: '#00256F',
+  navySoft: '#EBF1FF',
+  gold: '#D4A017',
+  goldSoft: '#FFF6DA',
+  goldBorder: '#EED9A0',
+  surface: '#F4F6FA',
+  card: '#FFFFFF',
+  border: '#DFE6F1',
+  borderStrong: '#C9D5E8',
+  text: '#12203D',
+  textSoft: '#42516E',
+  muted: '#5A6883',
+  green: '#137A4B',
+  greenSoft: '#E7F5EE',
+  greenBorder: '#B9E1CD',
+  red: '#B42318',
+  redSoft: '#FDECEA',
+  redBorder: '#F5C2BD',
+  amber: '#8A5A00',
+  amberSoft: '#FFF4D6',
+  amberBorder: '#F0D48A',
+  blueSoft: '#E8EFFF',
+  mono: "ui-monospace, 'SFMono-Regular', Consolas, monospace",
+  font: "'Inter', system-ui, sans-serif",
 }
 
-function statusLabel(status) {
-  switch (status) {
-    case 'VERIFIED': return '✅ VERIFIED'
-    case 'BLOCKED':  return '🚫 BLOCKED'
-    default:         return '⏳ PENDING'
-  }
+const shadow = {
+  card: '0 1px 2px rgba(16, 24, 40, 0.04), 0 12px 32px -20px rgba(16, 24, 40, 0.22)',
 }
 
-function securityStatusStyle(status) {
-  switch (status) {
-    case 'STOLEN': return { backgroundColor: '#ffebee', color: '#b71c1c', border: '1.5px solid #ef9a9a' }
-    case 'LOST':   return { backgroundColor: '#fff8e1', color: '#8a5a00', border: '1.5px solid #FFD700' }
-    default:       return { backgroundColor: '#e8f5e9', color: '#2e7d32', border: '1.5px solid #a5d6a7' }
-  }
+const TONES = {
+  success: { bg: C.greenSoft, color: C.green, border: C.greenBorder },
+  danger: { bg: C.redSoft, color: C.red, border: C.redBorder },
+  warning: { bg: C.amberSoft, color: C.amber, border: C.amberBorder },
+  info: { bg: C.navySoft, color: C.navy, border: '#C3D3F5' },
+  neutral: { bg: C.surface, color: C.textSoft, border: C.border },
 }
 
-function securityStatusLabel(status) {
-  switch (status) {
-    case 'STOLEN': return '🚨 STOLEN'
-    case 'LOST':   return '⚠️ LOST'
-    default:       return '✅ ACTIVE'
-  }
+// ─── Icons ───────────────────────────────────────────────────────────────────
+
+const ICON_PATHS = {
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-3.5-3.5" />
+    </>
+  ),
+  scan: (
+    <>
+      <path d="M4 9V6a2 2 0 0 1 2-2h3" />
+      <path d="M20 9V6a2 2 0 0 0-2-2h-3" />
+      <path d="M4 15v3a2 2 0 0 0 2 2h3" />
+      <path d="M20 15v3a2 2 0 0 1-2 2h-3" />
+      <path d="M4 12h16" />
+    </>
+  ),
+  user: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21c0-4 3.6-6 8-6s8 2 8 6" />
+    </>
+  ),
+  laptop: (
+    <>
+      <rect x="3" y="5" width="18" height="12" rx="2" />
+      <path d="M2 19h20" />
+    </>
+  ),
+  shield: (
+    <>
+      <path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" />
+      <path d="M9.5 12l1.8 1.8 3.4-3.6" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+      <path d="M20 4v7h-7" />
+    </>
+  ),
+  check: <path d="M5 12.5l4.2 4.2L19 7" />,
+  close: (
+    <>
+      <path d="M6 6l12 12" />
+      <path d="M18 6L6 18" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="M12 3l9.5 17h-19L12 3z" />
+      <path d="M12 9v5" />
+      <path d="M12 17.5h.01" />
+    </>
+  ),
+  login: (
+    <>
+      <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />
+      <path d="M10 8l4 4-4 4" />
+      <path d="M14 12H3" />
+    </>
+  ),
+  logout: (
+    <>
+      <path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4" />
+      <path d="M15 8l4 4-4 4" />
+      <path d="M19 12H9" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect x="4" y="10" width="16" height="11" rx="2" />
+      <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </>
+  ),
+  chevronLeft: <path d="M15 18l-6-6 6-6" />,
+  chevronRight: <path d="M9 6l6 6-6 6" />,
+  sort: (
+    <>
+      <path d="M8 9l4-4 4 4" />
+      <path d="M16 15l-4 4-4-4" />
+    </>
+  ),
+  list: (
+    <>
+      <path d="M8 6h13" />
+      <path d="M8 12h13" />
+      <path d="M8 18h13" />
+      <path d="M3 6h.01" />
+      <path d="M3 12h.01" />
+      <path d="M3 18h.01" />
+    </>
+  ),
+  bell: (
+    <>
+      <path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+      <path d="M10 21h4" />
+    </>
+  ),
+}
+
+function Icon({ name, size = 18, strokeWidth = 1.8, style }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ flexShrink: 0, display: 'block', ...style }}
+      aria-hidden="true"
+    >
+      {ICON_PATHS[name]}
+    </svg>
+  )
+}
+
+// ─── Shared UI primitives ────────────────────────────────────────────────────
+
+function StatusChip({ tone = 'neutral', children }) {
+  const palette = TONES[tone] || TONES.neutral
+  return (
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        padding: '4px 10px',
+        borderRadius: 6,
+        border: `1px solid ${palette.border}`,
+        backgroundColor: palette.bg,
+        color: palette.color,
+        fontSize: 14,
+        fontWeight: 700,
+        lineHeight: 1.3,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: 'currentColor' }} />
+      {children}
+    </span>
+  )
+}
+
+function Alert({ tone = 'info', title, children }) {
+  const palette = TONES[tone] || TONES.info
+  const icon = tone === 'success' ? 'check' : tone === 'danger' || tone === 'warning' ? 'alert' : 'shield'
+  return (
+    <div
+      role={tone === 'danger' || tone === 'warning' ? 'alert' : 'status'}
+      style={{
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: 10,
+        padding: '12px 14px',
+        borderRadius: 10,
+        border: `1px solid ${palette.border}`,
+        backgroundColor: palette.bg,
+        color: palette.color,
+        fontSize: 14,
+        lineHeight: 1.5,
+      }}
+    >
+      <span style={{ marginTop: 1 }}>
+        <Icon name={icon} size={17} />
+      </span>
+      <div>
+        {title && <div style={{ fontWeight: 700, marginBottom: 2 }}>{title}</div>}
+        <div>{children}</div>
+      </div>
+    </div>
+  )
+}
+
+function Detail({ label, value, mono = false }) {
+  return (
+    <div>
+      <dt style={styles.detailLabel}>{label}</dt>
+      <dd style={{ ...styles.detailValue, ...(mono ? styles.mono : {}) }}>{value || '—'}</dd>
+    </div>
+  )
+}
+
+function Spinner({ size = 15 }) {
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: size,
+        height: size,
+        borderRadius: '50%',
+        border: '2px solid rgba(255,255,255,0.35)',
+        borderTopColor: '#fff',
+        display: 'inline-block',
+        animation: 'guard-spin 0.7s linear infinite',
+        flexShrink: 0,
+      }}
+    />
+  )
+}
+
+function FormField({ id, label, error, hint, children }) {
+  return (
+    <div style={styles.field}>
+      <label htmlFor={id} style={styles.fieldLabel}>
+        {label} <span style={{ color: C.red }}>*</span>
+      </label>
+      {children}
+      {error ? (
+        <span role="alert" style={styles.fieldError}>{error}</span>
+      ) : hint ? (
+        <span style={styles.fieldHint}>{hint}</span>
+      ) : null}
+    </div>
+  )
 }
 
 // ─── QR Scanner ──────────────────────────────────────────────────────────────
@@ -58,142 +306,253 @@ function QRScanner({ onDetected, onClose }) {
   const canvasRef = useRef(null)
   const streamRef = useRef(null)
   const rafRef = useRef(null)
-  const [camError, setCamError] = useState(null)
+  const scanFrameRef = useRef(null)
+  const lastScanRef = useRef(0)
+  const onDetectedRef = useRef(onDetected)
+  const [cameraError, setCameraError] = useState(() =>
+    typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia
+      ? 'Camera access is not available in this browser. Use the manual code field instead.'
+      : '',
+  )
+  const [videoReady, setVideoReady] = useState(false)
 
-  const tickRef = useRef(null)
-
-  const tick = useCallback(() => {
-    const video = videoRef.current
-    const canvas = canvasRef.current
-    if (!video || !canvas || video.readyState !== video.HAVE_ENOUGH_DATA) {
-      rafRef.current = requestAnimationFrame(() => tickRef.current())
-      return
-    }
-    canvas.width = video.videoWidth
-    canvas.height = video.videoHeight
-    const ctx = canvas.getContext('2d')
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-    if (window.jsQR) {
-      const code = window.jsQR(imageData.data, imageData.width, imageData.height)
-      if (code && /^\d{8}$/.test(code.data)) {
-        onDetected(code.data)
-        return
-      }
-    }
-    rafRef.current = requestAnimationFrame(() => tickRef.current())
+  useEffect(() => {
+    onDetectedRef.current = onDetected
   }, [onDetected])
 
-  // Keep an up-to-date handle so the animation loop can re-schedule itself
-  // without capturing a stale callback.
-  useEffect(() => {
-    tickRef.current = tick
-  }, [tick])
+  const scanFrame = useCallback(() => {
+    const video = videoRef.current
+    const canvas = canvasRef.current
+
+    if (!video || !canvas || video.readyState < 2 || !video.videoWidth) {
+      rafRef.current = requestAnimationFrame(() => scanFrameRef.current?.())
+      return
+    }
+
+    const now = performance.now()
+    if (now - lastScanRef.current >= 160) {
+      lastScanRef.current = now
+      canvas.width = video.videoWidth
+      canvas.height = video.videoHeight
+      const context = canvas.getContext('2d', { willReadFrequently: true })
+      context.drawImage(video, 0, 0, canvas.width, canvas.height)
+      const imageData = context.getImageData(0, 0, canvas.width, canvas.height)
+      const result = jsQR(imageData.data, imageData.width, imageData.height, {
+        inversionAttempts: 'attemptBoth',
+      })
+
+      if (result?.data) {
+        const digits = result.data.match(/\d{8}/)
+        if (digits) {
+          onDetectedRef.current(digits[0])
+          return
+        }
+      }
+    }
+
+    rafRef.current = requestAnimationFrame(() => scanFrameRef.current?.())
+  }, [])
 
   useEffect(() => {
+    scanFrameRef.current = scanFrame
+  }, [scanFrame])
+
+  useEffect(() => {
+    let cancelled = false
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return undefined
+    }
+
     navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: 'environment' } })
+      .getUserMedia({ video: { facingMode: 'environment' }, audio: false })
       .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop())
+          return
+        }
         streamRef.current = stream
         if (videoRef.current) {
           videoRef.current.srcObject = stream
-          videoRef.current.play()
+          videoRef.current.play().catch(() => {})
+          setVideoReady(true)
         }
-        rafRef.current = requestAnimationFrame(tick)
+        rafRef.current = requestAnimationFrame(() => scanFrameRef.current?.())
       })
-      .catch(() => setCamError('Camera access denied. Please use manual entry.'))
-    return () => {
-      cancelAnimationFrame(rafRef.current)
-      streamRef.current?.getTracks().forEach((t) => t.stop())
-    }
-  }, [tick])
+      .catch(() => {
+        if (!cancelled) {
+          setCameraError('Camera access was denied. Use the manual code field instead.')
+        }
+      })
 
-  if (camError) {
+    return () => {
+      cancelled = true
+      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      streamRef.current?.getTracks().forEach((track) => track.stop())
+    }
+  }, [scanFrame])
+
+  if (cameraError) {
     return (
-      <div style={styles.camError}>
-        <p>{camError}</p>
-        <button style={styles.btnSecondary} onClick={onClose}>Close Scanner</button>
+      <div style={styles.scannerFallback}>
+        <Alert tone="warning" title="Camera unavailable">{cameraError}</Alert>
+        <button type="button" className="guard-btn guard-btn-outline" onClick={onClose}>
+          Close scanner
+        </button>
       </div>
     )
   }
 
   return (
-    <div style={styles.scannerWrap}>
-      <video ref={videoRef} style={styles.video} playsInline muted />
-      <canvas ref={canvasRef} style={{ display: 'none' }} />
-      <button style={styles.btnSecondary} onClick={onClose}>Stop Scanner</button>
+    <div style={styles.scannerPanel}>
+      <div style={styles.scannerViewport}>
+        <video ref={videoRef} style={styles.video} playsInline muted autoPlay />
+        <canvas ref={canvasRef} style={{ display: 'none' }} />
+        <div style={styles.scannerFrame} aria-hidden="true" />
+        <div style={styles.scannerHint}>
+          <span style={styles.scannerDot} />
+          {videoReady ? 'Align the QR code inside the frame' : 'Starting camera…'}
+        </div>
+      </div>
+      <div style={styles.scannerFooter}>
+        <span style={{ fontSize: 14, color: C.muted }}>Codes are read on this device.</span>
+        <button type="button" className="guard-btn guard-btn-outline guard-btn-sm" onClick={onClose}>
+          <Icon name="close" size={15} />
+          Stop scanner
+        </button>
+      </div>
     </div>
   )
 }
 
-// ─── Guest Registration Form ──────────────────────────────────────────────────
+/** Brings a new result into view; on a phone it often appears below or above the screen. */
+function Reveal({ children }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+  }, [])
+  return <div ref={ref} className="guard-reveal">{children}</div>
+}
+
+// ─── Guest registration ──────────────────────────────────────────────────────
 
 const GUEST_FIELDS = [
-  { key: 'guestName',    label: 'Full Name',          placeholder: 'e.g. John Doe' },
-  { key: 'phone',        label: 'Phone Number',        placeholder: 'e.g. +251911234567' },
-  { key: 'purpose',      label: 'Purpose of Visit',    placeholder: 'e.g. Meeting with faculty' },
-  { key: 'deviceBrand',  label: 'Device Brand',        placeholder: 'e.g. Dell' },
-  { key: 'deviceModel',  label: 'Device Model',        placeholder: 'e.g. Latitude 5520' },
-  { key: 'serialNumber', label: 'Device Serial Number',placeholder: 'e.g. SN-DELL-001' },
+  { key: 'guestName', label: 'Full name', placeholder: 'e.g. John Doe', autoComplete: 'name' },
+  { key: 'phone', label: 'Phone number', placeholder: 'e.g. +251 911 234 567', autoComplete: 'tel' },
+  { key: 'purpose', label: 'Purpose of visit', placeholder: 'e.g. Meeting with the faculty', span: true },
+  { key: 'deviceBrand', label: 'Device brand', placeholder: 'e.g. Dell' },
+  { key: 'deviceModel', label: 'Device model', placeholder: 'e.g. Latitude 5520' },
+  { key: 'serialNumber', label: 'Device serial number', placeholder: 'e.g. SN-DELL-001', span: true },
 ]
 
+const EMPTY_GUEST = {
+  guestName: '',
+  phone: '',
+  purpose: '',
+  deviceBrand: '',
+  deviceModel: '',
+  serialNumber: '',
+}
+
 function GuestRegistrationForm({ onSuccess }) {
-  const [form, setForm] = useState({ guestName: '', phone: '', purpose: '', deviceBrand: '', deviceModel: '', serialNumber: '' })
+  const [form, setForm] = useState(EMPTY_GUEST)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState(null)
+  const [issuedPass, setIssuedPass] = useState(null)
+  const [copied, setCopied] = useState(false)
+
+  const update = (key, value) => setForm((current) => ({ ...current, [key]: value }))
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
-    setResult(null)
     setLoading(true)
     try {
-      const res = await registerGuest(form)
-      setResult(res.data.guestPass)
-      setForm({ guestName: '', phone: '', purpose: '', deviceBrand: '', deviceModel: '', serialNumber: '' })
+      const response = await registerGuest(form)
+      setIssuedPass(response.data.guestPass)
+      setForm(EMPTY_GUEST)
+      setCopied(false)
       onSuccess?.()
     } catch (err) {
-      setError(err.response?.data?.message || 'Registration failed')
+      setError(err.response?.data?.message || 'Guest registration failed. Try again.')
     } finally {
       setLoading(false)
     }
   }
 
+  const copyCode = async () => {
+    if (!issuedPass?.guestCode) return
+    try {
+      await navigator.clipboard.writeText(issuedPass.guestCode)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setCopied(false)
+    }
+  }
+
   return (
     <div>
-      {error  && <div style={styles.errorBox}>{error}</div>}
-
-      {result && (
-        <div style={styles.guestCodeBox}>
-          <div style={styles.guestCodeLabel}>✅ Guest registered! Hand this code to the guest:</div>
-          <div style={styles.guestCodeNumber}>{result.guestCode}</div>
-          <div style={styles.guestCodeHint}>Guard can type this 8-digit code to log entry/exit</div>
+      {error && (
+        <div style={{ marginBottom: 18 }}>
+          <Alert tone="danger" title="Registration failed">{error}</Alert>
         </div>
       )}
 
-      <form onSubmit={handleSubmit}>
-        {GUEST_FIELDS.map(({ key, label, placeholder }) => (
-          <div key={key} style={styles.field}>
-            <label style={styles.label}>{label}</label>
-            <input
-              style={styles.input}
-              placeholder={placeholder}
-              value={form[key]}
-              onChange={(e) => setForm({ ...form, [key]: e.target.value })}
-              required
-            />
+      {issuedPass && (
+        <Reveal key={issuedPass.guestCode}><div style={styles.issuedPanel} className="guard-issued">
+          <div style={styles.issuedIcon}>
+            <Icon name="check" size={20} strokeWidth={2.2} />
           </div>
-        ))}
-        <button style={styles.btnPrimary} type="submit" disabled={loading}>
-          {loading ? 'Registering…' : 'Register Guest'}
-        </button>
+          <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+            <div style={styles.issuedTitle}>Guest pass issued</div>
+            <p style={styles.issuedCopy}>
+              Share this 8-digit code with the guest. It is used to record entry and exit at the gate.
+            </p>
+          </div>
+          <div style={styles.issuedCode}>{issuedPass.guestCode}</div>
+          <button type="button" className="guard-btn guard-btn-outline guard-btn-sm" onClick={copyCode}>
+            <Icon name="copy" size={15} />
+            {copied ? 'Copied' : 'Copy code'}
+          </button>
+        </div></Reveal>
+      )}
+
+      <form onSubmit={handleSubmit} noValidate>
+        <div className="guard-form-grid" style={styles.formGrid}>
+          {GUEST_FIELDS.map(({ key, label, placeholder, autoComplete, span }) => (
+            <div key={key} style={span ? { gridColumn: '1 / -1' } : undefined}>
+              <FormField id={`guest-${key}`} label={label}>
+                <input
+                  id={`guest-${key}`}
+                  className="guard-input"
+                  style={styles.input}
+                  placeholder={placeholder}
+                  autoComplete={autoComplete}
+                  value={form[key]}
+                  onChange={(e) => update(key, e.target.value)}
+                  required
+                />
+              </FormField>
+            </div>
+          ))}
+        </div>
+
+        <div style={styles.formFooter}>
+          <p style={styles.formHint}>
+            The pass is issued under your officer account and logged in the gate activity record.
+          </p>
+          <button type="submit" className="guard-btn guard-btn-primary" disabled={loading}>
+            {loading ? <Spinner /> : <Icon name="user" size={16} />}
+            {loading ? 'Registering…' : 'Register guest'}
+          </button>
+        </div>
       </form>
     </div>
   )
 }
 
-// ─── Guest Card ───────────────────────────────────────────────────────────────
+// ─── Guest record ────────────────────────────────────────────────────────────
 
 function GuestCard({ guest, onRefresh }) {
   const [actionLoading, setActionLoading] = useState(null)
@@ -206,180 +565,316 @@ function GuestCard({ guest, onRefresh }) {
     setActionError('')
     try {
       await apiFn(guest.id)
-      setActionMsg(`${type} successful`)
+      setActionMsg(type === 'entry' ? 'Entry recorded successfully.' : 'Exit recorded successfully.')
       onRefresh?.()
     } catch (err) {
-      setActionError(err.response?.data?.message || `${type} failed`)
+      setActionError(err.response?.data?.message || `${type === 'entry' ? 'Entry' : 'Exit'} could not be recorded.`)
     } finally {
       setActionLoading(null)
     }
   }
 
   const status = guest.verification_status
+  const blocked = status === 'BLOCKED'
 
   return (
-    <div style={styles.card}>
-      <h2 style={styles.cardTitle}>👤 Guest Details</h2>
+    <section style={styles.card} className="guard-card guard-fade">
+      <header style={styles.cardHeader} className="guard-card-header">
+        <div>
+          <h2 style={styles.cardTitle}>Guest details</h2>
+          <p style={styles.cardSubtitle}>Temporary campus access issued to a visitor and their device.</p>
+        </div>
+        <div style={styles.chipRow}>
+          <StatusChip tone={blocked ? 'danger' : 'success'}>{blocked ? 'Blocked' : 'Verified'}</StatusChip>
+          <StatusChip tone={guest.is_in_campus ? 'info' : 'neutral'}>
+            {guest.is_in_campus ? 'On campus' : 'Off campus'}
+          </StatusChip>
+        </div>
+      </header>
 
-      {actionMsg   && <div style={styles.successBox}>{actionMsg}</div>}
-      {actionError && <div style={styles.errorBox}>{actionError}</div>}
-
-      {status === 'BLOCKED' && (
-        <div style={styles.blockedAlert}>🚫 This guest pass is BLOCKED. No entry or exit is permitted.</div>
+      {actionMsg && <div style={{ marginBottom: 16 }}><Alert tone="success">{actionMsg}</Alert></div>}
+      {actionError && <div style={{ marginBottom: 16 }}><Alert tone="danger" title="Action failed">{actionError}</Alert></div>}
+      {blocked && (
+        <div style={{ marginBottom: 16 }}>
+          <Alert tone="danger" title="Access denied">
+            This guest pass is blocked. No entry or exit is permitted.
+          </Alert>
+        </div>
       )}
 
-      <div style={styles.details}>
-        <Row label="Guest Name"    value={guest.guest_name} />
-        <Row label="Phone"         value={guest.phone} />
-        <Row label="Purpose"       value={guest.purpose} />
-        <Row label="Device Brand"  value={guest.device_brand} />
-        <Row label="Device Model"  value={guest.device_model} />
-        <Row label="Serial Number" value={guest.serial_number} />
-        <div style={styles.detailRow}>
-          <span style={styles.detailLabel}>Status</span>
-          <span style={{ ...styles.badge, ...statusStyle(status) }}>{statusLabel(status)}</span>
-        </div>
-        <div style={styles.detailRow}>
-          <span style={styles.detailLabel}>Campus</span>
-          <span style={{
-            ...styles.badge,
-            backgroundColor: guest.is_in_campus ? '#e6ffed' : '#fff0f0',
-            color: guest.is_in_campus ? '#2e7d32' : '#c62828',
-          }}>
-            {guest.is_in_campus ? '✅ On Campus' : '🏠 Off Campus'}
-          </span>
-        </div>
-      </div>
+      <dl className="guard-detail-grid" style={styles.detailGrid}>
+        <Detail label="Guest name" value={guest.guest_name} />
+        <Detail label="Phone" value={guest.phone} />
+        <Detail label="Purpose" value={guest.purpose} />
+        <Detail label="Gate code" value={guest.guest_code} mono />
+        <Detail label="Device brand" value={guest.device_brand} />
+        <Detail label="Device model" value={guest.device_model} />
+        <Detail label="Serial number" value={guest.serial_number} mono />
+        <Detail label="Registered by" value={guest.registered_by_name} />
+      </dl>
 
-      <div style={styles.actions}>
-        {status === 'VERIFIED' && (
-          <>
-            <button style={{ ...styles.btnAction, ...styles.btnEntry }}
-              onClick={() => doAction('entry', guestEntry)} disabled={!!actionLoading}>
-              {actionLoading === 'entry' ? 'Logging…' : '🔵 Allow Entry'}
+      {!blocked && (
+        <div className="guard-action-bar" style={styles.actionBar}>
+          <p style={styles.actionHint}>
+            Entry and exit events are recorded against your officer account.
+          </p>
+          <div style={styles.actions} className="guard-actions">
+            <button
+              type="button"
+              className="guard-btn guard-btn-primary"
+              style={styles.actionButton}
+              onClick={() => doAction('entry', guestEntry)}
+              disabled={!!actionLoading || guest.is_in_campus}
+              title={guest.is_in_campus ? 'Guest is already on campus' : undefined}
+            >
+              <Icon name="login" size={16} />
+              {actionLoading === 'entry' ? 'Logging…' : 'Allow Entry'}
             </button>
-            <button style={{ ...styles.btnAction, ...styles.btnExit }}
-              onClick={() => doAction('exit', guestExit)} disabled={!!actionLoading}>
-              {actionLoading === 'exit' ? 'Logging…' : '🟡 Allow Exit'}
+            <button
+              type="button"
+              className="guard-btn guard-btn-outline"
+              style={{ ...styles.actionButton, color: C.amber, borderColor: C.amberBorder }}
+              onClick={() => doAction('exit', guestExit)}
+              disabled={!!actionLoading || !guest.is_in_campus}
+              title={!guest.is_in_campus ? 'Guest is not on campus' : undefined}
+            >
+              <Icon name="logout" size={16} />
+              {actionLoading === 'exit' ? 'Logging…' : 'Allow Exit'}
             </button>
-          </>
-        )}
-      </div>
-    </div>
+          </div>
+        </div>
+      )}
+    </section>
   )
 }
 
-// ─── Guard Register Laptop Form ───────────────────────────────────────────────
+// ─── Guard laptop registration ───────────────────────────────────────────────
 
+const LAPTOP_FIELDS = [
+  { name: 'brand', label: 'Brand', placeholder: 'e.g. Dell', message: 'Enter the brand.' },
+  { name: 'model', label: 'Model', placeholder: 'e.g. XPS 15', message: 'Enter the model.' },
+  {
+    name: 'serialNumber',
+    label: 'Serial number',
+    placeholder: 'e.g. 5CD1234ABC',
+    message: 'Enter the serial number.',
+    span: true,
+  },
+]
 
+const EMPTY_LAPTOP = { brand: '', model: '', serialNumber: '' }
+
+/** The guard enters a student ID; everything else about the owner comes from the database. */
 function GuardRegisterLaptopForm() {
-  const [form, setForm] = useState({
-    name: '',
-    phone: '',
-    studentId: '',
-    serialNumber: '',
-    brand: '',
-    model: ''
-  })
+  const [studentId, setStudentId] = useState('')
+  const [owner, setOwner] = useState(null)
+  const [finding, setFinding] = useState(false)
+  const [findError, setFindError] = useState('')
+  const [form, setForm] = useState(EMPTY_LAPTOP)
+  const [photo, setPhoto] = useState(null)
   const [errors, setErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
   const [apiError, setApiError] = useState('')
-  const [success, setSuccess] = useState(null)
+  const [registered, setRegistered] = useState(null)
 
-  const validate = () => {
-    const e = {}
-    if (!form.name.trim())         e.name         = 'Name is required'
-    if (!form.phone.trim())        e.phone        = 'Phone number is required'
-    if (!form.studentId.trim())    e.studentId    = 'Student ID is required'
-    if (!form.serialNumber.trim()) e.serialNumber = 'Serial number is required'
-    if (!form.brand.trim())        e.brand        = 'Brand is required'
-    if (!form.model.trim())        e.model        = 'Model is required'
-    return e
+  const reset = () => {
+    setStudentId('')
+    setOwner(null)
+    setFindError('')
+    setForm(EMPTY_LAPTOP)
+    setPhoto(null)
+    setErrors({})
+    setApiError('')
+    setRegistered(null)
+  }
+
+  const handleFind = async (e) => {
+    e.preventDefault()
+    const value = studentId.trim()
+    if (!value) {
+      setFindError('Enter the student ID.')
+      return
+    }
+    setFinding(true)
+    setFindError('')
+    try {
+      const response = await lookupStudent(value)
+      setOwner(response.data)
+    } catch (err) {
+      setFindError(err.response?.data?.message || 'The student could not be looked up. Try again.')
+    } finally {
+      setFinding(false)
+    }
   }
 
   const handleChange = (e) => {
     const { name, value } = e.target
-    setForm(prev => ({ ...prev, [name]: value }))
-    if (errors[name]) setErrors(prev => ({ ...prev, [name]: undefined }))
+    setForm((current) => ({ ...current, [name]: value }))
+    setErrors((current) => (current[name] ? { ...current, [name]: undefined } : current))
   }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setApiError('')
-    setSuccess(null)
-    const errs = validate()
-    if (Object.keys(errs).length) { setErrors(errs); return }
+    const nextErrors = {}
+    LAPTOP_FIELDS.forEach(({ name, message }) => {
+      if (!form[name].trim()) nextErrors[name] = message
+    })
+    if (Object.keys(nextErrors).length) {
+      setErrors(nextErrors)
+      return
+    }
     setSubmitting(true)
     try {
-      const fd = new FormData()
-      fd.append('name',         form.name.trim())
-      fd.append('phone',        form.phone.trim())
-      fd.append('studentId',    form.studentId.trim())
-      fd.append('serialNumber', form.serialNumber.trim())
-      fd.append('brand',        form.brand.trim())
-      fd.append('model',        form.model.trim())
-      const token = localStorage.getItem('token')
-      const res = await API.post('/laptops/guard-register', fd, {
-        headers: {
-          Authorization: token ? `Bearer ${token}` : undefined,
-          'Content-Type': undefined,
-        },
+      const response = await registerStudentLaptop({
+        studentId: owner.student.student_id,
+        brand: form.brand.trim(),
+        model: form.model.trim(),
+        serialNumber: form.serialNumber.trim(),
+        photo,
       })
-      setSuccess(res.data)
-      setForm({ name: '', phone: '', studentId: '', serialNumber: '', brand: '', model: '' })
+      setRegistered(response.data)
     } catch (err) {
-      setApiError(err.response?.data?.message || 'Registration failed')
+      setApiError(err.response?.data?.message || 'Laptop registration failed. Try again.')
     } finally {
       setSubmitting(false)
     }
   }
 
-  const fields = [
-    { name: 'name',         label: 'Name',         placeholder: 'e.g. John Doe' },
-    { name: 'phone',        label: 'Phone Number', placeholder: 'e.g. 0912345678' },
-    { name: 'studentId',    label: 'Student ID',    placeholder: 'e.g. ETS0123/14' },
-    { name: 'serialNumber', label: 'Serial Number', placeholder: 'e.g. SN123456' },
-    { name: 'brand',        label: 'Brand',         placeholder: 'e.g. Dell' },
-    { name: 'model',        label: 'Model',         placeholder: 'e.g. XPS 15' },
-  ]
+  if (registered) {
+    return (
+      <Reveal>
+        <div style={styles.issuedPanel} className="guard-issued">
+          <div style={styles.issuedIcon}>
+            <Icon name="check" size={20} strokeWidth={2.2} />
+          </div>
+          <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+            <div style={styles.issuedTitle}>Laptop registered to {owner.student.full_name}</div>
+            <p style={styles.issuedCopy}>
+              {registered.laptop?.brand} {registered.laptop?.model}, serial {registered.laptop?.serial_number}.
+              Look it up and verify it before its first entry.
+            </p>
+          </div>
+          <div>
+            <div style={styles.issuedCodeLabel}>Gate code</div>
+            <div style={styles.issuedCode}>{formatGateCode(registered.qrCodeNumber)}</div>
+          </div>
+        </div>
+        <button type="button" className="guard-btn guard-btn-primary" onClick={reset}>
+          Register another laptop
+        </button>
+      </Reveal>
+    )
+  }
+
+  if (!owner) {
+    return (
+      <form onSubmit={handleFind} noValidate>
+        <FormField
+          id="laptop-studentId"
+          label="Student ID"
+          error={findError}
+          hint="The name, department and photo come from the student record."
+        >
+          <div style={styles.searchRow}>
+            <input
+              id="laptop-studentId"
+              className="guard-input"
+              style={{ ...styles.input, flex: '1 1 220px', ...(findError ? { border: `1.5px solid ${C.red}` } : {}) }}
+              placeholder="e.g. ETS0123/14"
+              autoComplete="off"
+              autoCapitalize="characters"
+              value={studentId}
+              onChange={(e) => {
+                setStudentId(e.target.value)
+                setFindError('')
+              }}
+              aria-invalid={findError ? 'true' : undefined}
+            />
+            <button type="submit" className="guard-btn guard-btn-primary guard-search-button" disabled={finding}>
+              {finding ? <Spinner /> : <Icon name="user" size={16} />}
+              {finding ? 'Finding…' : 'Find student'}
+            </button>
+          </div>
+        </FormField>
+      </form>
+    )
+  }
+
+  const { student, laptops = [] } = owner
 
   return (
     <div>
-      {apiError && <div style={styles.errorBox}>{apiError}</div>}
-      {success && (
-        <div style={styles.successBox}>
-          <div style={{ fontWeight: 700, marginBottom: 6 }}>✅ Laptop registered successfully!</div>
-          <div style={{ fontSize: 13 }}>
-            {success.laptop.brand} {success.laptop.model} — <span style={{ fontFamily: 'monospace' }}>{success.laptop.serial_number}</span>
+      <div style={styles.ownerCard}>
+        <SafeImage
+          src={buildPhotoUrl(student.photo)}
+          alt={student.full_name}
+          style={styles.ownerPhoto}
+          fallback={
+          <div style={{ ...styles.ownerPhoto, display: 'grid', placeItems: 'center', color: C.muted }}>
+            <Icon name="user" size={30} />
           </div>
-          <div style={{ marginTop: 8, fontSize: 13 }}>
-            QR Code: <span style={{ fontFamily: 'monospace', fontWeight: 700, letterSpacing: 2 }}>{success.qrCodeNumber}</span>
+          }
+        />
+        <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+          <div style={styles.ownerName}>{student.full_name}</div>
+          <div style={styles.ownerMeta}>{student.student_id}</div>
+          {student.department && <div style={styles.ownerMeta}>{student.department}</div>}
+          {!student.photo && <div style={{ ...styles.ownerMeta, color: C.amber }}>No photo on record. Check the ID card.</div>}
+        </div>
+        <button type="button" className="guard-btn guard-btn-outline" onClick={reset} disabled={submitting}>
+          Change student
+        </button>
+      </div>
+
+      {laptops.length > 0 && (
+        <p style={{ ...styles.formHint, marginBottom: 16 }}>
+          Already registered: {laptops.map((item) => `${item.brand} ${item.model} (${item.serial_number})`).join(', ')}
+        </p>
+      )}
+
+      <form onSubmit={handleSubmit} noValidate>
+        <div className="guard-form-grid" style={styles.formGrid}>
+          {LAPTOP_FIELDS.map(({ name, label, placeholder, span }) => (
+            <div key={name} style={span ? { gridColumn: '1 / -1' } : undefined}>
+              <FormField id={`laptop-${name}`} label={label} error={errors[name]}>
+                <input
+                  id={`laptop-${name}`}
+                  name={name}
+                  className="guard-input"
+                  style={{ ...styles.input, ...(errors[name] ? { border: `1.5px solid ${C.red}` } : {}) }}
+                  placeholder={placeholder}
+                  autoComplete="off"
+                  value={form[name]}
+                  onChange={handleChange}
+                  aria-invalid={errors[name] ? 'true' : undefined}
+                />
+              </FormField>
+            </div>
+          ))}
+          <div style={{ gridColumn: '1 / -1' }}>
+            <PhotoPicker label="Laptop photo" value={photo} onChange={setPhoto} disabled={submitting} />
           </div>
         </div>
-      )}
-      <form onSubmit={handleSubmit} noValidate>
-        {fields.map(({ name, label, placeholder }) => (
-          <div key={name} style={styles.field}>
-            <label style={styles.label}>{label} *</label>
-            <input
-              name={name}
-              value={form[name]}
-              onChange={handleChange}
-              placeholder={placeholder}
-              style={{ ...styles.input, ...(errors[name] ? { borderColor: '#c62828' } : {}) }}
-            />
-            {errors[name] && <span style={{ fontSize: 12, color: '#c62828', marginTop: 4, display: 'block' }}>{errors[name]}</span>}
+
+        {apiError && (
+          <div style={{ marginTop: 18 }}>
+            <Alert tone="danger" title="Registration failed">{apiError}</Alert>
           </div>
-        ))}
-        <button style={styles.btnPrimary} type="submit" disabled={submitting}>
-          {submitting ? 'Registering…' : '💻 Register Laptop'}
-        </button>
+        )}
+
+        <div style={styles.formFooter}>
+          <button type="submit" className="guard-btn guard-btn-primary guard-submit" disabled={submitting}>
+            {submitting ? <Spinner /> : <Icon name="laptop" size={16} />}
+            {submitting ? 'Registering…' : 'Register laptop'}
+          </button>
+        </div>
       </form>
     </div>
   )
 }
 
-// ─── Block Reason Modal ───────────────────────────────────────────────────────
+// ─── Block reason modal ──────────────────────────────────────────────────────
 
 function BlockReasonModal({ laptop, onConfirm, onCancel }) {
   const [reason, setReason] = useState('')
@@ -387,31 +882,59 @@ function BlockReasonModal({ laptop, onConfirm, onCancel }) {
 
   const handleSubmit = (e) => {
     e.preventDefault()
-    if (!reason.trim()) { setError('Please provide a reason for blocking.'); return }
+    if (!reason.trim()) {
+      setError('A reason is required before a laptop can be blocked.')
+      return
+    }
     onConfirm(reason.trim())
   }
 
   return (
-    <div style={blockModalStyles.overlay} role="dialog" aria-modal="true">
-      <div style={blockModalStyles.box}>
-        <h3 style={blockModalStyles.title}>🚫 Block Laptop</h3>
-        <p style={blockModalStyles.sub}>
-          {laptop?.brand} {laptop?.model} — <span style={{ fontFamily: 'monospace' }}>{laptop?.serial_number}</span>
+    <div style={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="block-laptop-title">
+      <div style={styles.modalBox}>
+        <div style={styles.modalHeader}>
+          <span style={styles.modalIcon}>
+            <Icon name="lock" size={20} />
+          </span>
+          <div>
+            <h3 id="block-laptop-title" style={styles.modalTitle}>Block laptop</h3>
+            <p style={styles.modalSubtitle}>
+              {laptop?.brand} {laptop?.model} · <span style={styles.mono}>{laptop?.serial_number}</span>
+            </p>
+          </div>
+        </div>
+
+        <p style={styles.modalDescription}>
+          Blocking prevents all future entry and exit events for this device. This action is recorded and the
+          security administrator is notified.
         </p>
+
         <form onSubmit={handleSubmit}>
-          <label style={blockModalStyles.label}>Reason for blocking *</label>
+          <label htmlFor="block-reason" style={styles.fieldLabel}>Reason for blocking</label>
           <textarea
-            style={blockModalStyles.textarea}
-            placeholder="e.g. Suspected stolen device, owner could not verify identity…"
+            id="block-reason"
+            className="guard-input"
+            style={{ ...styles.textarea, ...(error ? { border: `1.5px solid ${C.red}` } : {}) }}
+            placeholder="e.g. Serial number does not match the registered device."
             value={reason}
-            onChange={e => { setReason(e.target.value); setError('') }}
+            onChange={(e) => {
+              setReason(e.target.value)
+              setError('')
+            }}
             rows={3}
             autoFocus
+            aria-invalid={error ? 'true' : undefined}
           />
-          {error && <p style={blockModalStyles.error}>{error}</p>}
-          <div style={blockModalStyles.actions}>
-            <button type="button" style={blockModalStyles.cancelBtn} onClick={onCancel}>Cancel</button>
-            <button type="submit" style={blockModalStyles.confirmBtn}>Confirm Block</button>
+          {error && <p role="alert" style={styles.fieldError}>{error}</p>}
+
+          <div style={styles.modalActions}>
+            <button type="button" className="guard-btn guard-btn-outline" onClick={onCancel}>
+              Cancel
+            </button>
+            <button type="submit" className="guard-btn guard-btn-danger">
+              <Icon name="lock" size={15} />
+              Block laptop
+            </button>
           </div>
         </form>
       </div>
@@ -419,109 +942,230 @@ function BlockReasonModal({ laptop, onConfirm, onCancel }) {
   )
 }
 
-const blockModalStyles = {
-  overlay:    { position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 500 },
-  box:        { backgroundColor: '#fff', borderRadius: 16, padding: '28px 32px', maxWidth: 440, width: '90%', boxShadow: '0 12px 40px rgba(0,0,0,0.2)' },
-  title:      { margin: '0 0 6px', fontSize: 18, fontWeight: 700, color: '#c62828' },
-  sub:        { margin: '0 0 20px', fontSize: 13, color: '#555' },
-  label:      { display: 'block', marginBottom: 8, fontSize: 13, fontWeight: 600, color: '#333' },
-  textarea:   { width: '100%', padding: '10px 14px', borderRadius: 10, border: '2px solid #e0e0e0', fontSize: 14, outline: 'none', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'inherit' },
-  error:      { margin: '6px 0 0', fontSize: 12, color: '#c62828' },
-  actions:    { display: 'flex', gap: 10, marginTop: 20, justifyContent: 'flex-end' },
-  cancelBtn:  { padding: '9px 20px', borderRadius: 8, border: '1.5px solid #ddd', background: '#fff', color: '#555', fontSize: 14, fontWeight: 600, cursor: 'pointer' },
-  confirmBtn: { padding: '9px 20px', borderRadius: 8, border: 'none', background: '#c62828', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' },
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+const VERIFICATION_META = {
+  VERIFIED: { label: 'Verified', tone: 'success' },
+  BLOCKED: { label: 'Blocked', tone: 'danger' },
+  PENDING: { label: 'Pending verification', tone: 'warning' },
 }
 
-// ─── Main component ───────────────────────────────────────────────────────────
+const SECURITY_META = {
+  STOLEN: { label: 'Stolen', tone: 'danger' },
+  LOST: { label: 'Lost', tone: 'warning' },
+  ACTIVE: { label: 'Active', tone: 'success' },
+}
+
+function formatActivity(value) {
+  const date = new Date(value)
+  return {
+    date: date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }),
+    time: date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+  }
+}
+
+function ActionBadge({ action }) {
+  const meta = action === 'ENTRY'
+    ? { tone: 'success', label: 'Entry' }
+    : action === 'EXIT'
+      ? { tone: 'warning', label: 'Exit' }
+      : { tone: 'danger', label: 'Denied' }
+  const palette = TONES[meta.tone]
+  return (
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        padding: '4px 9px',
+        borderRadius: 5,
+        backgroundColor: palette.bg,
+        color: palette.color,
+        fontSize: 14,
+        fontWeight: 700,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      <span style={{ width: 5, height: 5, borderRadius: '50%', backgroundColor: 'currentColor' }} />
+      {meta.label}
+    </span>
+  )
+}
+
+// ─── Main component ──────────────────────────────────────────────────────────
 
 export default function GuardDashboard() {
-  const { i18n } = useTranslation()
-  const navigate = useNavigate()
-  const { logout: authLogout } = useAuth()
+  const { socket, isConnected } = useSocket()
   const [activeTab, setActiveTab] = useState('scan')
   const [query, setQuery] = useState('')
   const [searchType, setSearchType] = useState('code')
   const [record, setRecord] = useState(null)
   const [guestList, setGuestList] = useState([])
+  const [studentLaptops, setStudentLaptops] = useState([])
   const [lookupError, setLookupError] = useState('')
   const [searching, setSearching] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const [actionMsg, setActionMsg] = useState('')
   const [actionError, setActionError] = useState('')
   const [actionLoading, setActionLoading] = useState(null)
   const [logs, setLogs] = useState([])
+  const [lastSynced, setLastSynced] = useState(null)
   const [showScanner, setShowScanner] = useState(false)
   const [blockReasonModal, setBlockReasonModal] = useState(false)
-  const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [languageMenu, setLanguageMenu] = useState(false)
-  const [currentLang, setCurrentLang] = useState(i18n.language?.startsWith('am') ? 'am' : 'en')
   const [liveTime, setLiveTime] = useState(new Date())
-  const [notifications, setNotifications] = useState(3)
   const [tableFilter, setTableFilter] = useState('all')
   const [sortKey, setSortKey] = useState('time')
   const [sortDirection, setSortDirection] = useState('desc')
   const [tablePage, setTablePage] = useState(1)
-  const [pulseActive, setPulseActive] = useState(false)
-  const logsRef = useRef([])
+  const [todayStats, setTodayStats] = useState(null)
+  const [notifications, setNotifications] = useState([])
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [markingRead, setMarkingRead] = useState(false)
 
   useEffect(() => {
-    const timer = setInterval(() => setLiveTime(new Date()), 1000)
-    return () => clearInterval(timer)
+    const timer = window.setInterval(() => setLiveTime(new Date()), 1000)
+    return () => window.clearInterval(timer)
   }, [])
 
   useEffect(() => {
-    setCurrentLang(i18n.language?.startsWith('am') ? 'am' : 'en')
-  }, [i18n.language])
+    if (!notificationsOpen) return undefined
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setNotificationsOpen(false)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [notificationsOpen])
 
-  useEffect(() => { loadLogs() }, [])
-
-  const handleLogout = () => {
-    authLogout()
-    navigate('/login')
-  }
-
-  const loadLogs = async () => {
+  const loadLogs = useCallback(async () => {
     try {
-      const res = await fetchLogs()
-      const fetched = Array.isArray(res.data) ? res.data : []
-      const isNew = fetched.length > logsRef.current.length || (fetched[0]?.id !== logsRef.current[0]?.id && fetched.length > 0)
-      if (isNew) {
-        setPulseActive(true)
-        window.setTimeout(() => setPulseActive(false), 1800)
+      const response = await fetchLogs()
+      setLogs(Array.isArray(response.data) ? response.data : [])
+      setLastSynced(new Date())
+    } catch {
+      /* The activity panel remains usable with the last known data. */
+    }
+  }, [])
+
+  const loadStats = useCallback(async () => {
+    if (typeof fetchTodayStats !== 'function') return
+    try {
+      const response = await fetchTodayStats()
+      setTodayStats(response.data || null)
+    } catch {
+      /* Fall back to metrics derived from the loaded gate log. */
+    }
+  }, [])
+
+  const loadNotifications = useCallback(async () => {
+    if (typeof fetchNotifications !== 'function') return
+    try {
+      const response = await fetchNotifications()
+      setNotifications(Array.isArray(response.data) ? response.data : [])
+    } catch {
+      /* The notification drawer stays usable with the last known data. */
+    }
+  }, [])
+
+  useEffect(() => {
+    loadLogs()
+    loadStats()
+    loadNotifications()
+  }, [loadLogs, loadStats, loadNotifications])
+
+  useEffect(() => {
+    if (!socket) return undefined
+    const handleNewNotification = (payload) => {
+      if (payload?.id) {
+        setNotifications((current) => {
+          if (current.some((item) => item.id === payload.id)) return current
+          return [payload, ...current].slice(0, 50)
+        })
+      } else {
+        loadNotifications()
       }
-      logsRef.current = fetched
-      setLogs(fetched)
-      setNotifications(fetched.filter((log) => log.action === 'DENIED').length || fetched.length)
-    } catch { /* non-critical */ }
-  }
+    }
+    socket.on('notification:new', handleNewNotification)
+    return () => socket.off('notification:new', handleNewNotification)
+  }, [socket, loadNotifications])
 
   const actionItems = [
-    { id: 'scan', icon: '🔍', label: 'Lookup', tooltip: 'Scan or lookup records' },
-    { id: 'register', icon: '👤', label: 'Guest Pass', tooltip: 'Register a guest' },
-    { id: 'registerLaptop', icon: '💻', label: 'Register a laptop' },
+    {
+      id: 'scan',
+      icon: 'search',
+      label: 'Check laptop',
+      copy: 'Find a gate code, student ID, serial number, or guest name.',
+    },
+    {
+      id: 'register',
+      icon: 'user',
+      label: 'Guest pass',
+      copy: 'Issue a temporary gate pass for a visitor.',
+    },
+    {
+      id: 'registerLaptop',
+      icon: 'laptop',
+      label: 'Register laptop',
+      copy: 'Add a laptop for a student.',
+    },
   ]
 
   const filterButtons = [
-    { id: 'all', label: 'All' },
+    { id: 'all', label: 'All activity' },
     { id: 'entry', label: 'Entry' },
     { id: 'exit', label: 'Exit' },
-    { id: 'guest', label: 'Guest' },
-    { id: 'laptop', label: 'Laptop' },
+    { id: 'guest', label: 'Guests' },
+    { id: 'laptop', label: 'Laptops' },
     { id: 'today', label: 'Today' },
   ]
 
   const searchValidation = useMemo(() => {
-    const trimmed = query.trim()
-    if (!trimmed) return { valid: false, label: 'Enter a query' }
+    const value = query.trim()
+    if (!value) return { valid: false, message: 'Enter a gate code, student ID, serial number, or guest name.' }
     if (searchType === 'code') {
-      const valid = /^\d{8}$/.test(trimmed)
-      return { valid, label: valid ? 'Valid 8-digit code' : 'Code must be 8 digits' }
+      return /^\d{8}$/.test(value)
+        ? { valid: true, message: '8-digit gate code recognised.' }
+        : { valid: false, message: 'Gate codes contain exactly 8 digits.' }
     }
     if (searchType === 'studentId') {
-      const valid = trimmed.length >= 5
-      return { valid, label: valid ? 'Looks good' : 'Use at least 5 characters' }
+      return value.length >= 5
+        ? { valid: true, message: 'Student ID format looks valid.' }
+        : { valid: false, message: 'Enter at least 5 characters.' }
     }
-    return { valid: trimmed.length >= 3, label: trimmed.length >= 3 ? 'Ready to search' : 'Type 3 or more letters' }
+    if (searchType === 'serialNumber') {
+      return value.length >= 3
+        ? { valid: true, message: 'Ready to search serial number.' }
+        : { valid: false, message: 'Enter at least 3 characters of the serial number.' }
+    }
+    return value.length >= 3
+      ? { valid: true, message: 'Ready to search guest records.' }
+      : { valid: false, message: 'Enter at least 3 characters of the guest name.' }
   }, [query, searchType])
+
+  const logStats = useMemo(() => {
+    const today = new Date().toDateString()
+    const todayLogs = logs.filter((log) => new Date(log.scanned_at).toDateString() === today)
+    return {
+      entries: todayLogs.filter((log) => log.action === 'ENTRY').length,
+      exits: todayLogs.filter((log) => log.action === 'EXIT').length,
+      guests: todayLogs.filter((log) => log.type === 'guest').length,
+      denied: logs.filter((log) => log.action === 'DENIED').length,
+    }
+  }, [logs])
+
+  const stats = useMemo(
+    () => ({
+      entries: todayStats?.entriesToday ?? logStats.entries,
+      exits: todayStats?.exitsToday ?? logStats.exits,
+      guests: logStats.guests,
+      denied: logStats.denied,
+    }),
+    [todayStats, logStats],
+  )
+
+  const unreadNotifications = useMemo(
+    () => notifications.filter((notification) => !notification.isRead).length,
+    [notifications],
+  )
 
   const sortedLogs = useMemo(() => {
     const filtered = logs.filter((log) => {
@@ -530,11 +1174,11 @@ export default function GuardDashboard() {
       if (tableFilter === 'guest') return log.type === 'guest'
       if (tableFilter === 'laptop') return log.type !== 'guest'
       if (tableFilter === 'today') {
-        const today = new Date().toDateString()
-        return new Date(log.scanned_at).toDateString() === today
+        return new Date(log.scanned_at).toDateString() === new Date().toDateString()
       }
       return true
     })
+
     return filtered.sort((a, b) => {
       const direction = sortDirection === 'asc' ? 1 : -1
       if (sortKey === 'guard') {
@@ -549,43 +1193,62 @@ export default function GuardDashboard() {
     })
   }, [logs, sortKey, sortDirection, tableFilter])
 
-  const pageSize = 6
+  const pageSize = 7
   const pageCount = Math.max(1, Math.ceil(sortedLogs.length / pageSize))
-  const displayedLogs = useMemo(() => sortedLogs.slice((tablePage - 1) * pageSize, tablePage * pageSize), [sortedLogs, tablePage])
-
-  const formatActivityTime = (value) => new Date(value).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', day: 'numeric', month: 'short' })
+  const currentPage = Math.min(tablePage, pageCount)
+  const displayedLogs = useMemo(
+    () => sortedLogs.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [sortedLogs, currentPage],
+  )
 
   const handleSearch = async (e) => {
     e?.preventDefault()
-    const trimmed = query.trim()
-    if (!trimmed) return
+    const value = query.trim()
+    if (!value) return
     setSearching(true)
     setLookupError('')
     setRecord(null)
     setGuestList([])
+    setStudentLaptops([])
     setActionMsg('')
     setActionError('')
     try {
-      let param
-      if (searchType === 'code') param = { code: trimmed }
-      else if (searchType === 'studentId') param = { studentId: trimmed }
-      else param = { guestName: trimmed }
+      const params = searchType === 'code'
+        ? { code: value }
+        : searchType === 'studentId'
+          ? { studentId: value }
+          : searchType === 'serialNumber'
+            ? { serialNumber: value }
+            : { guestName: value }
+      const response = await lookupLaptop(params)
 
-      const res = await lookupLaptop(param)
-
-      if (res.data.type === 'guestList') {
-        if (res.data.results.length === 0) {
-          setLookupError('No guests found with that name')
+      if (response.data.type === 'guestList') {
+        if (response.data.results.length === 0) {
+          setLookupError('No guests found with that name.')
         } else {
-          setGuestList(res.data.results)
+          setGuestList(response.data.results)
         }
+      } else if (response.data.laptops?.length > 1) {
+        setStudentLaptops(response.data.laptops)
       } else {
-        setRecord(res.data)
+        setRecord(response.data)
       }
     } catch (err) {
-      setLookupError(err.response?.data?.message || 'No record found')
+      setLookupError(err.response?.data?.message || 'No record found.')
     } finally {
       setSearching(false)
+    }
+  }
+
+  // Fetch again so a laptop opened from the list always shows its current state.
+  const selectLaptop = async (laptop) => {
+    setLookupError('')
+    try {
+      const response = await lookupLaptop({ code: laptop.qr_code })
+      setRecord(response.data)
+    } catch (err) {
+      setRecord(null)
+      setLookupError(err.response?.data?.message || 'The laptop could not be opened.')
     }
   }
 
@@ -596,9 +1259,13 @@ export default function GuardDashboard() {
     setSearching(true)
     setLookupError('')
     setRecord(null)
+    setGuestList([])
+    setStudentLaptops([])
+    setActionMsg('')
+    setActionError('')
     lookupLaptop({ code })
-      .then((res) => setRecord(res.data))
-      .catch((err) => setLookupError(err.response?.data?.message || 'No record found'))
+      .then((response) => setRecord(response.data))
+      .catch((err) => setLookupError(err.response?.data?.message || 'No record found.'))
       .finally(() => setSearching(false))
   }
 
@@ -609,13 +1276,25 @@ export default function GuardDashboard() {
     setActionError('')
     try {
       await apiFn(record.id, reason)
-      const param = record.qr_code ? { code: record.qr_code } : { studentId: record.student_id }
-      const res = await lookupLaptop(param)
-      setRecord(res.data)
-      setActionMsg(`${type.charAt(0).toUpperCase() + type.slice(1)} successful`)
+      const params = record.qr_code
+        ? { code: record.qr_code }
+        : record.serial_number
+          ? { serialNumber: record.serial_number }
+          : { studentId: record.student_id }
+      const response = await lookupLaptop(params)
+      setRecord(response.data)
+      setStudentLaptops((current) =>
+        current.map((item) => (item.id === record.id ? { ...item, ...response.data } : item)),
+      )
+      const label = type === 'verify' ? 'Laptop verified successfully.'
+        : type === 'entry' ? 'Entry recorded successfully.'
+          : type === 'exit' ? 'Exit recorded successfully.'
+            : 'Laptop blocked successfully.'
+      setActionMsg(label)
       loadLogs()
+      loadStats()
     } catch (err) {
-      setActionError(err.response?.data?.message || `${type} failed`)
+      setActionError(err.response?.data?.message || 'The action could not be completed.')
     } finally {
       setActionLoading(null)
     }
@@ -624,470 +1303,1795 @@ export default function GuardDashboard() {
   const refreshRecord = async () => {
     if (!record) return
     try {
-      const param = record.type === 'guest'
+      const params = record.type === 'guest'
         ? { code: record.guest_code }
-        : record.qr_code ? { code: record.qr_code } : { studentId: record.student_id }
-      const res = await lookupLaptop(param)
-      setRecord(res.data)
+        : record.qr_code
+          ? { code: record.qr_code }
+          : record.serial_number
+            ? { serialNumber: record.serial_number }
+            : { studentId: record.student_id }
+      const response = await lookupLaptop(params)
+      setRecord(response.data)
       loadLogs()
-    } catch { /* ignore */ }
+    } catch {
+      /* Keep the last known record visible. */
+    }
+  }
+
+  const handleRefresh = async () => {
+    setRefreshing(true)
+    try {
+      await loadLogs()
+      loadStats()
+      loadNotifications()
+      if (record) await refreshRecord()
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const handleMarkNotificationsRead = async () => {
+    if (typeof markNotificationsRead !== 'function') return
+    setMarkingRead(true)
+    try {
+      await markNotificationsRead()
+      setNotifications((current) => current.map((item) => ({ ...item, isRead: true })))
+    } catch {
+      /* Leave unread badges intact when the request fails. */
+    } finally {
+      setMarkingRead(false)
+    }
+  }
+
+  const formatNotificationDate = (value) => {
+    if (!value) return ''
+    const date = new Date(value)
+    if (Number.isNaN(date.getTime())) return ''
+    return date.toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  }
+
+  const sortBy = (key) => {
+    if (sortKey === key) {
+      setSortDirection((direction) => (direction === 'asc' ? 'desc' : 'asc'))
+      return
+    }
+    setSortKey(key)
+    setSortDirection('desc')
+  }
+
+  const handleTabChange = (tab) => {
+    setActiveTab(tab)
+    setActionMsg('')
+    setActionError('')
+    if (tab !== 'scan') setShowScanner(false)
   }
 
   const status = record?.verification_status
+  const verification = VERIFICATION_META[status] || VERIFICATION_META.PENDING
   const securityStatus = record?.security_status || 'ACTIVE'
+  const security = SECURITY_META[securityStatus] || SECURITY_META.ACTIVE
+  const recordOnCampus = Boolean(record?.is_in_campus)
 
   return (
-    <div style={styles.container}>
+    <div style={styles.shell} className="guard-shell">
       <style>{`
-        @keyframes scan-line {
-          0% { transform: translateX(-100%); opacity: 0; }
-          50% { transform: translateX(100%); opacity: 1; }
-          100% { transform: translateX(200%); opacity: 0; }
+
+        @keyframes guard-spin { to { transform: rotate(360deg); } }
+        @keyframes guard-fade {
+          from { opacity: 0; transform: translateY(4px); }
+          to { opacity: 1; transform: none; }
         }
 
-        .guard-mobile-toggle { display: none; }
-        @media (max-width: 960px) {
-          .guard-mobile-toggle { display: inline-flex; }
-          .guard-sidebar { position: fixed; top: 110px; left: 12px; z-index: 95; }
-          .guard-sidebar + .guard-main-content { margin-left: 0 !important; }
+        .guard-reveal { scroll-margin-top: 76px; }
+        .guard-shell * { box-sizing: border-box; }
+        .guard-shell button { font-family: inherit; }
+        .guard-shell input, .guard-shell textarea { font-family: inherit; }
+        .guard-shell ::selection { background: rgba(0, 51, 160, 0.16); }
+
+        .guard-nav-item { transition: background-color .16s ease, color .16s ease, box-shadow .16s ease; }
+        .guard-nav-item:hover { background: ${C.navySoft}; color: ${C.navy}; }
+        .guard-nav-item.is-active:hover { background: ${C.navy}; color: #fff; }
+
+        .guard-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 7px;
+          height: 48px;
+          padding: 0 18px;
+          border: 1px solid transparent;
+          border-radius: 9px;
+          font-size: 14px;
+          font-weight: 700;
+          line-height: 1;
+          white-space: nowrap;
+          cursor: pointer;
+          transition: background-color .16s ease, border-color .16s ease, transform .16s ease, box-shadow .16s ease;
+        }
+        .guard-btn-primary {
+          background: ${C.navy};
+          border-color: ${C.navy};
+          color: #fff;
+          box-shadow: 0 6px 16px -8px rgba(0, 51, 160, 0.55);
+        }
+        .guard-btn-primary:hover:not(:disabled) {
+          background: ${C.navyDark};
+          border-color: ${C.navyDark};
+          box-shadow: 0 10px 20px -10px rgba(0, 51, 160, 0.6);
+        }
+        .guard-btn-outline { background: ${C.card}; border-color: ${C.borderStrong}; color: ${C.navy}; }
+        .guard-btn-outline:hover:not(:disabled) { border-color: ${C.navy}; background: ${C.navySoft}; }
+        .guard-btn-danger { background: ${C.card}; border-color: ${C.redBorder}; color: ${C.red}; }
+        .guard-btn-danger:hover:not(:disabled) { background: ${C.redSoft}; border-color: ${C.red}; }
+        .guard-btn-sm { height: 40px; padding: 0 13px; border-radius: 8px; font-size: 13px; gap: 5px; }
+        .guard-btn:hover:not(:disabled) { transform: translateY(-1px); }
+        .guard-btn:active:not(:disabled) { transform: translateY(0); }
+        .guard-btn:disabled { opacity: .48; cursor: not-allowed; transform: none; box-shadow: none; }
+        .guard-btn:focus-visible,
+        .guard-nav-item:focus-visible,
+        .guard-filter:focus-visible,
+        .guard-segment:focus-visible,
+        .guard-link-button:focus-visible {
+          outline: 2px solid ${C.gold};
+          outline-offset: 2px;
+        }
+
+        .guard-input:focus {
+          border-color: ${C.navy} !important;
+          box-shadow: 0 0 0 3px rgba(0, 51, 160, 0.12) !important;
+          outline: none;
+        }
+
+        .guard-filter { background: ${C.card}; border-color: ${C.border}; color: ${C.textSoft}; transition: background-color .16s ease, border-color .16s ease, color .16s ease; }
+        .guard-filter:hover { border-color: ${C.navy}; color: ${C.navy}; }
+        .guard-filter.is-active { background: ${C.navy}; border-color: ${C.navy}; color: #fff; }
+        .guard-filter.is-active:hover { color: #fff; }
+
+        .guard-segment { transition: background-color .16s ease, color .16s ease, box-shadow .16s ease; }
+        .guard-segment:hover { color: ${C.navy}; }
+
+        .guard-row:hover { background: #F8FAFD; }
+        .guard-result-item:hover { background: ${C.navySoft}; }
+        .guard-fade { animation: guard-fade .24s ease; }
+
+        .guard-table tbody tr:last-child td { border-bottom: none; }
+
+        @media (max-width: 1120px) {
+          .guard-layout { grid-template-columns: minmax(0, 1fr) !important; }
+          .guard-sidebar { position: static !important; padding: 6px !important; }
+          .guard-nav { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+          .guard-nav-item { align-items: center !important; }
+          .guard-side-note { display: none !important; }
+        }
+
+        @media (max-width: 860px) {
+          .guard-band-inner { padding: 16px !important; }
+          .guard-layout { padding: 14px 14px 32px !important; gap: 14px !important; }
+          .guard-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; order: 1; }
+          .guard-log { order: 2; }
+          .guard-card { padding: 16px !important; }
+          .guard-search-button { flex: 1 1 auto; }
+          .guard-nav-copy, .guard-page-description, .guard-stat-hint { display: none !important; }
+        }
+
+        @media (max-width: 620px) {
+          .guard-clock { display: none; }
+          .guard-band-inner { padding: 10px 16px !important; flex-wrap: nowrap !important; align-items: center !important; }
+          .guard-nav-item { flex-direction: column; justify-content: center; gap: 4px !important; padding: 8px 4px !important; text-align: center !important; }
+          .guard-nav-item > span:first-child { width: 28px !important; height: 28px !important; background: none !important; }
+          .guard-card-header { margin-bottom: 14px !important; }
+          .guard-segmented { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .guard-filters { flex-wrap: nowrap !important; overflow-x: auto; margin: 0 -16px 14px !important; padding: 0 16px 4px; }
+          .guard-filters > * { flex: 0 0 auto; }
+          .guard-form-grid { grid-template-columns: minmax(0, 1fr) !important; }
+          .guard-form-grid > div { grid-column: auto !important; }
+          .guard-detail-grid { gap: 12px 14px !important; }
+          .guard-action-bar { align-items: stretch !important; }
+          .guard-actions { width: 100%; display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .guard-actions .guard-btn { width: 100%; padding: 0 8px; }
+          .guard-actions .guard-btn-danger:last-child:nth-child(odd) { grid-column: 1 / -1; }
+          .guard-submit { width: 100%; }
+          .guard-photos { width: 100%; }
+          .guard-photos figure { flex: 1 1 0; width: auto !important; }
+          .guard-photos img,
+          .guard-photo-placeholder { width: 100% !important; height: auto !important; aspect-ratio: 1 / 1; }
+          .guard-issued { align-items: flex-start !important; }
+
+          /* The log becomes a list: owner and device on the left, event and time on the right. */
+          .guard-table { display: block !important; min-width: 0 !important; }
+          .guard-table thead { display: none; }
+          .guard-table tbody { display: block; }
+          .guard-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 2px 12px;
+            padding: 11px 13px;
+            border-bottom: 1px solid ${C.border};
+          }
+          .guard-row:last-child { border-bottom: 0; }
+          .guard-row td { padding: 0 !important; border: 0 !important; overflow-wrap: anywhere; }
+          .guard-td-owner { grid-area: 1 / 1; }
+          .guard-td-event { grid-area: 1 / 2; justify-self: end; }
+          .guard-td-device { grid-area: 2 / 1; }
+          .guard-td-when { grid-area: 2 / 2; justify-self: end; }
+          .guard-td-when > div { flex-direction: row !important; align-items: baseline; gap: 6px !important; }
+          .guard-td-officer { grid-area: 3 / 1 / auto / -1; font-size: 13px !important; }
+          .guard-table tr:not(.guard-row), .guard-table tr:not(.guard-row) td { display: block; }
         }
       `}</style>
-      <div style={styles.pageHeader}>
-        <div>
-          <div style={styles.brandLabel}>AASTU ICT Campus Security</div>
-          <div style={styles.pageHeadline}>Guard Operations Center</div>
-          <div style={styles.pageDetail}>Scan devices, verify guests, and monitor campus entry activity in real time.</div>
-        </div>
 
-        <div style={styles.headerActions}>
-          <button className="guard-mobile-toggle" style={styles.mobileSidebarToggle} onClick={() => setSidebarOpen((open) => !open)}>
-            ☰
-          </button>
-          <div style={styles.clockPill}>
-            <span>{liveTime.toLocaleDateString('en-GB', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
-            <strong>{liveTime.toLocaleTimeString('en-GB')}</strong>
+      <AASTUHeader subtitle="Guard Operations" />
+
+      <div style={styles.pageBand}>
+        <div style={styles.pageBandInner} className="guard-band-inner">
+          <div>
+            <h1 style={styles.pageTitle}>Guard console</h1>
+            <p style={styles.pageDescription} className="guard-page-description">
+              Verify registered laptops, issue guest passes, and keep an accurate record of every entry and
+              exit at the gate.
+            </p>
           </div>
-          <button style={styles.notificationBtn} aria-label="Notifications">
-            <span style={styles.bellIcon}>🔔</span>
-            <span style={styles.notificationBadge}>{notifications}</span>
-          </button>
-          <div style={styles.langMenu}>
-            <button type="button" style={styles.langBtn} onClick={() => setLanguageMenu((v) => !v)}>
-              {currentLang === 'am' ? '🇪🇹 አማ' : '🇬🇧 EN'} ▾
-            </button>
-            {languageMenu && (
-              <div style={styles.langDropdown}>
-                <button type="button" style={styles.langOption} onClick={() => { setLanguageMenu(false); i18n.changeLanguage('en') }}>🇬🇧 English</button>
-                <button type="button" style={styles.langOption} onClick={() => { setLanguageMenu(false); i18n.changeLanguage('am') }}>🇪🇹 አማርኛ</button>
+
+          <div style={styles.pageMeta} className="guard-page-meta">
+            <div style={styles.clockBox} className="guard-clock">
+              <div style={styles.clockLabel}>Local time</div>
+              <div style={styles.clockValue}>{liveTime.toLocaleTimeString('en-GB')}</div>
+              <div style={styles.clockDate}>
+                {liveTime.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
               </div>
-            )}
+            </div>
+            <button
+              type="button"
+              className="guard-btn guard-btn-outline guard-btn-sm"
+              style={styles.notificationButton}
+              onClick={() => setNotificationsOpen(true)}
+              aria-label={
+                unreadNotifications > 0
+                  ? `Notifications, ${unreadNotifications} unread`
+                  : 'Notifications'
+              }
+            >
+              <Icon name="bell" size={17} />
+              {unreadNotifications > 0 && (
+                <span style={styles.notificationBadge}>
+                  {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                </span>
+              )}
+            </button>
+            <div
+              style={{
+                ...styles.systemBox,
+                ...(isConnected
+                  ? {}
+                  : { borderColor: C.border, backgroundColor: C.surface, color: C.textSoft }),
+              }}
+            >
+              <span
+                style={{
+                  ...styles.onlineDot,
+                  ...(isConnected ? {} : { backgroundColor: C.muted, boxShadow: 'none' }),
+                }}
+              />
+              {isConnected ? 'Live' : 'Offline'}
+            </div>
           </div>
-          <button style={styles.logoutBtn} onClick={handleLogout} aria-label="Logout">
-            🚪 Sign Out
-          </button>
         </div>
       </div>
 
-      <div style={styles.main}>
-        <aside className="guard-sidebar" style={{ ...styles.sidebar, ...(sidebarOpen ? styles.sidebarOpen : styles.sidebarClosed) }}>
-          <div style={styles.sidebarBrand}>Actions</div>
-          <nav style={styles.sidebarNav}>
-            {actionItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                title={item.tooltip}
-                style={{
-                  ...styles.sidebarButton,
-                  ...(activeTab === item.id ? styles.sidebarButtonActive : {}),
-                }}
-                onClick={() => setActiveTab(item.id)}
-              >
-                <span style={styles.sidebarIcon}>{item.icon}</span>
-              </button>
-            ))}
-          </nav>
-        </aside>
-
-        <div style={styles.content}>
-          <div style={styles.workspaceGrid}>
-            <div style={styles.workspaceCard}>
-              <h2 style={styles.workspaceTitle}>Lookup & Verification</h2>
-              <p style={styles.workspaceCopy}>Switch search mode, scan a QR code, or 검색 guest and student details with instant validation.</p>
-            </div>
-            <div style={styles.workspaceCardAccent}>
-              <div style={styles.workspaceStatLabel}>Live Activity</div>
-              <div style={styles.workspaceStatValue}>{logs.length}</div>
-              <div style={styles.workspaceSmall}>Recent records tracked in the last refresh.</div>
-            </div>
-          </div>
-
-          {(activeTab === 'register' || activeTab === 'registerLaptop') && (
-            <div style={styles.card}>
-              <div style={styles.cardHeaderRow}>
-                <div>
-                  <h2 style={styles.cardTitle}>{activeTab === 'register' ? 'Guest Pass Registration' : 'Guard Laptop Registration'}</h2>
-                  <div style={styles.cardSubTitle}>
-                    {activeTab === 'register'
-                      ? 'Create a guest pass for campus entry.'
-                      : 'Register a laptop under guard supervision.'}
-                  </div>
-                </div>
-              </div>
-              {activeTab === 'register' ? (
-                <GuestRegistrationForm onSuccess={() => { setActionMsg('Guest registered successfully'); setLookupError(''); loadLogs() }} />
-              ) : (
-                <GuardRegisterLaptopForm />
-              )}
-            </div>
-          )}
-
-          {activeTab === 'scan' && (
-            <div style={styles.card}>
-              <div style={styles.cardHeaderRow}>
-                <div>
-                  <h2 style={styles.cardTitle}>Laptop / Guest Lookup</h2>
-                  <div style={styles.cardSubTitle}>Fast lookup across guests, student IDs, and QR codes.</div>
-                </div>
-                <div style={styles.statusPillRow}>
-                  <span style={styles.pulseLabel}>{pulseActive ? 'Live Pulse Active' : 'Dashboard Ready'}</span>
-                </div>
-              </div>
-
-              <form onSubmit={handleSearch} style={styles.searchForm}>
-                <div style={styles.toggleGroup}>
-                  {[
-                    { id: 'code', label: '8-Digit Code' },
-                    { id: 'studentId', label: 'Student ID' },
-                    { id: 'guestName', label: 'Guest Name' },
-                  ].map(({ id, label }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => { setSearchType(id); setGuestList([]); setRecord(null); setLookupError('') }}
+      <div style={styles.layout} className="guard-layout">
+        <aside style={styles.sidebar} className="guard-sidebar">
+          <nav style={styles.nav} className="guard-nav" aria-label="Guard workspace">
+            {actionItems.map((item) => {
+              const active = activeTab === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`guard-nav-item${active ? ' is-active' : ''}`}
+                  style={{ ...styles.navItem, ...(active ? styles.navItemActive : {}) }}
+                  onClick={() => handleTabChange(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                >
+                  <span style={{ ...styles.navIcon, ...(active ? styles.navIconActive : {}) }}>
+                    <Icon name={item.icon} size={17} />
+                  </span>
+                  <span style={{ minWidth: 0 }}>
+                    <span style={styles.navItemLabel}>{item.label}</span>
+                    <span
+                      className="guard-nav-copy"
                       style={{
-                        ...styles.toggleButton,
-                        ...(searchType === id ? styles.toggleButtonActive : {}),
+                        ...styles.navItemCopy,
+                        ...(active ? { color: 'rgba(255,255,255,0.68)' } : {}),
                       }}
                     >
-                      {label}
-                    </button>
-                  ))}
+                      {item.copy}
+                    </span>
+                  </span>
+                </button>
+              )
+            })}
+          </nav>
+
+          <div style={styles.sideNote} className="guard-side-note">
+            <span style={{ color: '#8A5A00', marginTop: 1 }}>
+              <Icon name="shield" size={18} />
+            </span>
+            <div>
+              <div style={styles.sideNoteTitle}>Verification reminder</div>
+              <p style={styles.sideNoteText}>
+                Match the owner photo and serial number before approving any device movement.
+              </p>
+            </div>
+          </div>
+        </aside>
+
+        <main style={styles.main}>
+          {activeTab === 'scan' && (
+            <>
+              <div style={styles.statGrid} className="guard-stat-grid">
+                <StatCard
+                  label="Entries today"
+                  value={stats.entries}
+                  hint="Devices and guests admitted"
+                  icon="login"
+                  tone="success"
+                />
+                <StatCard
+                  label="Exits today"
+                  value={stats.exits}
+                  hint="Devices and guests released"
+                  icon="logout"
+                  tone="warning"
+                />
+                <StatCard
+                  label="Guest scans today"
+                  value={stats.guests}
+                  hint="Visitor gate movements"
+                  icon="user"
+                  tone="info"
+                />
+                <StatCard
+                  label="Denied attempts"
+                  value={stats.denied}
+                  hint="Rejected at the gate, all time"
+                  icon="alert"
+                  tone="danger"
+                />
+              </div>
+
+              <section style={styles.card} className="guard-card">
+                <header style={styles.cardHeader} className="guard-card-header">
+                  <div>
+                    <h2 style={styles.cardTitle}>Laptop & guest lookup</h2>
+                    <p style={styles.cardSubtitle}>
+                      Scan the QR code, or search by number, student ID, serial or guest name.
+                    </p>
+                  </div>
+                </header>
+
+                <div style={styles.segmented} className="guard-segmented" role="group" aria-label="Search by">
+                  {[
+                    { id: 'code', label: 'Gate code' },
+                    { id: 'studentId', label: 'Student ID' },
+                    { id: 'serialNumber', label: 'Serial' },
+                    { id: 'guestName', label: 'Guest name' },
+                  ].map(({ id, label }) => {
+                    const selected = searchType === id
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className="guard-segment"
+                        style={{ ...styles.segment, ...(selected ? styles.segmentActive : {}) }}
+                        onClick={() => {
+                          setSearchType(id)
+                          setGuestList([])
+                          setStudentLaptops([])
+                          setRecord(null)
+                          setLookupError('')
+                        }}
+                        aria-pressed={selected}
+                      >
+                        {label}
+                      </button>
+                    )
+                  })}
                 </div>
 
-                <div style={styles.searchRow}>
-                  <div style={styles.searchFieldWrapper}>
-                    <input
-                      style={styles.searchInput}
-                      placeholder={
-                        searchType === 'code' ? 'e.g. 48271935'
-                          : searchType === 'studentId' ? 'e.g. ETS0123/14'
-                          : 'e.g. John Doe'
-                      }
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      autoFocus
-                    />
-                    <span style={{
-                      ...styles.validationBadge,
-                      backgroundColor: searchValidation.valid ? '#d1fae5' : '#fff1f2',
-                      color: searchValidation.valid ? '#166534' : '#b91c1c',
-                    }}>
-                      {searchValidation.valid ? '✔' : '✕'} {searchValidation.label}
-                    </span>
-                  </div>
+                <form onSubmit={handleSearch} style={styles.searchForm}>
+                  <div style={styles.searchRow} className="guard-search-row">
+                    <div style={styles.searchField}>
+                      <span style={styles.searchIcon}>
+                        <Icon name="search" size={18} />
+                      </span>
+                      <input
+                        className="guard-input"
+                        style={styles.searchInput}
+                        aria-label="Lookup query"
+                        placeholder={
+                          searchType === 'code'
+                            ? 'e.g. 48271935'
+                            : searchType === 'studentId'
+                              ? 'e.g. ETS0123/14'
+                              : searchType === 'serialNumber'
+                                ? 'e.g. SN-DELL-001'
+                                : 'e.g. John Doe'
+                        }
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        inputMode={searchType === 'code' ? 'numeric' : 'text'}
+                      />
+                    </div>
 
-                  <div style={styles.actionButtonGroup}>
-                    <button style={styles.btnPrimary} type="submit" disabled={searching}>
+                    <button
+                      className="guard-btn guard-btn-primary guard-search-button"
+                      style={styles.searchButton}
+                      type="submit"
+                      disabled={searching || !searchValidation.valid}
+                    >
+                      {searching ? <Spinner /> : <Icon name="search" size={16} />}
                       {searching ? 'Searching…' : 'Search'}
                     </button>
+
                     {searchType !== 'guestName' && (
-                      <button type="button" style={styles.btnQR} onClick={() => setShowScanner((v) => !v)}>
-                        <span style={styles.scanLine} />
-                        📷 Scan QR
+                      <button
+                        type="button"
+                        className="guard-btn guard-btn-outline guard-search-button"
+                        style={styles.searchButton}
+                        onClick={() => setShowScanner((visible) => !visible)}
+                      >
+                        <Icon name="scan" size={16} />
+                        Scan QR
                       </button>
                     )}
                   </div>
-                </div>
-              </form>
 
-              {showScanner && (
-                <QRScanner onDetected={handleQRDetected} onClose={() => setShowScanner(false)} />
+                  <div
+                    style={{
+                      ...styles.searchHelper,
+                      color: searchValidation.valid ? C.green : C.muted,
+                    }}
+                  >
+                    <Icon name={searchValidation.valid ? 'check' : 'search'} size={14} />
+                    {searchValidation.message}
+                  </div>
+                </form>
+
+                {showScanner && (
+                  <QRScanner onDetected={handleQRDetected} onClose={() => setShowScanner(false)} />
+                )}
+
+                {blockReasonModal && record && (
+                  <BlockReasonModal
+                    laptop={record}
+                    onConfirm={(reason) => {
+                      setBlockReasonModal(false)
+                      doLaptopAction('block', blockLaptop, reason)
+                    }}
+                    onCancel={() => setBlockReasonModal(false)}
+                  />
+                )}
+
+                {lookupError && (
+                  <div style={{ marginTop: 16 }}>
+                    <Alert tone="warning" title="No match found">{lookupError}</Alert>
+                  </div>
+                )}
+
+                {studentLaptops.length > 0 && (
+                  <div style={styles.resultList}>
+                    <div style={styles.resultListHeader}>
+                      {studentLaptops[0].student_full_name || studentLaptops[0].owner_name} has{' '}
+                      {studentLaptops.length} laptops. Choose the one at the gate.
+                    </div>
+                    {studentLaptops.map((laptop) => {
+                      const meta = VERIFICATION_META[laptop.verification_status] || VERIFICATION_META.PENDING
+                      const reported = SECURITY_META[laptop.security_status]
+                      const chip = reported && laptop.security_status !== 'ACTIVE' ? reported : meta
+                      return (
+                        <button
+                          key={laptop.id}
+                          type="button"
+                          className="guard-result-item"
+                          style={styles.resultListItem}
+                          aria-pressed={record?.id === laptop.id}
+                          onClick={() => {
+                            setActionMsg('')
+                            setActionError('')
+                            selectLaptop(laptop)
+                          }}
+                        >
+                          <span style={{ minWidth: 0 }}>
+                            <span style={styles.resultListName}>{laptop.brand} {laptop.model}</span>
+                            <span style={styles.resultListMeta}>Serial {laptop.serial_number}</span>
+                          </span>
+                          <StatusChip tone={chip.tone}>{chip.label}</StatusChip>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {guestList.length > 0 && (
+                  <div style={styles.resultList}>
+                    <div style={styles.resultListHeader}>
+                      {guestList.length} guest{guestList.length !== 1 ? 's' : ''} found, choose one to open the
+                      pass.
+                    </div>
+                    {guestList.map((guest) => (
+                      <button
+                        key={guest.id}
+                        type="button"
+                        className="guard-result-item"
+                        style={styles.resultListItem}
+                        onClick={() => {
+                          setRecord({ ...guest, type: 'guest' })
+                          setGuestList([])
+                        }}
+                      >
+                        <span style={{ minWidth: 0 }}>
+                          <span style={styles.resultListName}>{guest.guest_name}</span>
+                          <span style={styles.resultListMeta}>
+                            {guest.device_brand} · Code <span style={styles.monoInline}>{guest.guest_code}</span>
+                          </span>
+                        </span>
+                        <StatusChip tone={guest.is_in_campus ? 'info' : 'neutral'}>
+                          {guest.is_in_campus ? 'On campus' : 'Off campus'}
+                        </StatusChip>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {record?.type === 'guest' && (
+                <Reveal key={record.id}>
+                  <GuestCard guest={record} onRefresh={refreshRecord} />
+                </Reveal>
               )}
 
-              {blockReasonModal && record && (
-                <BlockReasonModal
-                  laptop={record}
-                  onConfirm={(reason) => {
-                    setBlockReasonModal(false)
-                    doLaptopAction('block', blockLaptop, reason)
-                  }}
-                  onCancel={() => setBlockReasonModal(false)}
-                />
+              {record?.type === 'laptop' && (
+                <Reveal key={record.id}><section style={styles.card} className="guard-card guard-fade">
+                  <header style={styles.cardHeader} className="guard-card-header">
+                    <div>
+                      <h2 style={styles.cardTitle}>Laptop verification</h2>
+                      <p style={styles.cardSubtitle}>
+                        Confirm that the physical device matches the registered owner and serial number.
+                      </p>
+                    </div>
+                    <div style={styles.chipRow}>
+                      <StatusChip tone={verification.tone}>{verification.label}</StatusChip>
+                      <StatusChip tone={security.tone}>{security.label}</StatusChip>
+                      <StatusChip tone={recordOnCampus ? 'info' : 'neutral'}>
+                        {recordOnCampus ? 'On campus' : 'Off campus'}
+                      </StatusChip>
+                    </div>
+                  </header>
+
+                  {actionMsg && <div style={{ marginBottom: 16 }}><Alert tone="success">{actionMsg}</Alert></div>}
+                  {actionError && <div style={{ marginBottom: 16 }}><Alert tone="danger" title="Action failed">{actionError}</Alert></div>}
+
+                  {status === 'BLOCKED' && (
+                    <div style={{ marginBottom: 16 }}>
+                      <Alert tone="danger" title="Access denied">
+                        This laptop is blocked. No entry or exit is permitted.
+                      </Alert>
+                    </div>
+                  )}
+
+                  {securityStatus === 'STOLEN' && (
+                    <div style={{ marginBottom: 16 }}>
+                      <Alert tone="danger" title="Security alert">
+                        This laptop is reported stolen. Exit approval is not permitted.
+                        {record.report_reason ? <div style={styles.alertReason}>Reason: {record.report_reason}</div> : null}
+                      </Alert>
+                    </div>
+                  )}
+
+                  {securityStatus === 'LOST' && (
+                    <div style={{ marginBottom: 16 }}>
+                      <Alert tone="warning" title="Reported lost">
+                        This laptop is currently reported lost.
+                        {record.report_reason ? <div style={styles.alertReason}>Reason: {record.report_reason}</div> : null}
+                      </Alert>
+                    </div>
+                  )}
+
+                  <div style={styles.resultBody} className="guard-result-body">
+                    <div style={styles.photos} className="guard-photos">
+                      <figure style={styles.figure}>
+                        <SafeImage
+                          src={buildPhotoUrl(record.photo_url)}
+                          alt={`${record.brand || 'Registered'} laptop`}
+                          style={styles.photo}
+                          fallback={
+                          <div style={styles.photoPlaceholder} className="guard-photo-placeholder">
+                            <Icon name="laptop" size={28} />
+                          </div>
+                          }
+                        />
+                        <figcaption style={styles.figCaption}>Laptop photo</figcaption>
+                      </figure>
+                      <figure style={styles.figure}>
+                        <SafeImage
+                          src={buildPhotoUrl(record.student_photo_url)}
+                          alt={`${record.owner_name || 'Registered'} student`}
+                          style={styles.photo}
+                          fallback={
+                          <div style={styles.photoPlaceholder} className="guard-photo-placeholder">
+                            <Icon name="user" size={28} />
+                          </div>
+                          }
+                        />
+                        <figcaption style={styles.figCaption}>Owner photo</figcaption>
+                      </figure>
+                    </div>
+
+                    <div style={styles.detailsWrap}>
+                      <dl className="guard-detail-grid" style={styles.detailGrid}>
+                        <Detail label="Owner" value={record.student_full_name || record.owner_name} />
+                        <Detail label="Student ID" value={record.student_id} />
+                        <Detail label="Email" value={record.owner_email} />
+                        <Detail label="Phone" value={record.registrant_phone} />
+                        <Detail label="Brand" value={record.brand} />
+                        <Detail label="Model" value={record.model} />
+                        <Detail label="Serial number" value={record.serial_number} mono />
+                        <Detail label="Verified by" value={record.verified_by_name} />
+                        {record.reported_at && (
+                          <Detail
+                            label="Reported at"
+                            value={new Date(record.reported_at).toLocaleString('en-GB')}
+                          />
+                        )}
+                      </dl>
+                    </div>
+                  </div>
+
+                  <div className="guard-action-bar" style={styles.actionBar}>
+                    <p style={styles.actionHint}>
+                      {status === 'PENDING'
+                        ? 'Match the owner photo and serial number before verifying this device.'
+                        : status === 'VERIFIED'
+                          ? 'Entry and exit events are attributed to your officer account.'
+                          : 'This device is blocked. Contact the security office to resolve it.'}
+                    </p>
+
+                    <div style={styles.actions} className="guard-actions">
+                      {status === 'PENDING' && (
+                        <button
+                          type="button"
+                          className="guard-btn guard-btn-primary"
+                          style={styles.actionButton}
+                          onClick={() => doLaptopAction('verify', verifyLaptop)}
+                          disabled={!!actionLoading}
+                        >
+                          <Icon name="check" size={16} />
+                          {actionLoading === 'verify' ? 'Verifying…' : 'Verify Laptop'}
+                        </button>
+                      )}
+
+                      {status === 'VERIFIED' && (
+                        <>
+                          <button
+                            type="button"
+                            className="guard-btn guard-btn-primary"
+                            style={styles.actionButton}
+                            onClick={() => doLaptopAction('entry', logEntry)}
+                            disabled={!!actionLoading || recordOnCampus}
+                            title={recordOnCampus ? 'Laptop is already on campus' : undefined}
+                          >
+                            <Icon name="login" size={16} />
+                            {actionLoading === 'entry' ? 'Logging…' : 'Allow Entry'}
+                          </button>
+                          <button
+                            type="button"
+                            className="guard-btn guard-btn-outline"
+                            style={{ ...styles.actionButton, color: C.amber, borderColor: C.amberBorder }}
+                            onClick={() => doLaptopAction('exit', logExit)}
+                            disabled={!!actionLoading || securityStatus === 'STOLEN' || !recordOnCampus}
+                            title={
+                              securityStatus === 'STOLEN'
+                                ? 'Exit is not permitted for a stolen laptop'
+                                : !recordOnCampus
+                                  ? 'Laptop is not on campus'
+                                  : undefined
+                            }
+                          >
+                            <Icon name="logout" size={16} />
+                            {actionLoading === 'exit' ? 'Logging…' : 'Allow Exit'}
+                          </button>
+                        </>
+                      )}
+
+                      {(status === 'PENDING' || status === 'VERIFIED') && (
+                        <button
+                          type="button"
+                          className="guard-btn guard-btn-danger"
+                          style={styles.actionButton}
+                          onClick={() => setBlockReasonModal(true)}
+                          disabled={!!actionLoading}
+                        >
+                          <Icon name="lock" size={15} />
+                          {actionLoading === 'block' ? 'Blocking…' : 'Block Laptop'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </section></Reveal>
               )}
+            </>
+          )}
 
-              {lookupError && <div style={styles.errorBox}>{lookupError}</div>}
-
-              {guestList.length > 0 && (
-                <div style={styles.entityList}>
-                  <p style={styles.entityListText}>
-                    {guestList.length} guest{guestList.length !== 1 ? 's' : ''} found — select one to view details.
+          {(activeTab === 'register' || activeTab === 'registerLaptop') && (
+            <section style={styles.card} className="guard-card guard-fade">
+              <header style={styles.cardHeader} className="guard-card-header">
+                <div>
+                  <h2 style={styles.cardTitle}>
+                    {activeTab === 'register' ? 'Guest pass registration' : 'Laptop registration'}
+                  </h2>
+                  <p style={styles.cardSubtitle}>
+                    {activeTab === 'register'
+                      ? 'Issue a temporary gate pass for a visitor and their device.'
+                      : 'Enter the student ID, check the person, then add the laptop.'}
                   </p>
-                  {guestList.map((g) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => { setRecord({ ...g, type: 'guest' }); setGuestList([]) }}
-                      style={styles.entityListItem}
-                    >
-                      <div>
-                        <div style={styles.entityTitle}>{g.guest_name}</div>
-                        <div style={styles.entityMeta}>{g.device_brand} · Code: <span style={styles.entityCode}>{g.guest_code}</span></div>
-                      </div>
-                      <span style={{
-                        ...styles.entityBadge,
-                        backgroundColor: g.is_in_campus ? '#d1fae5' : '#fee2e2',
-                        color: g.is_in_campus ? '#065f46' : '#991b1b',
-                      }}>
-                        {g.is_in_campus ? 'On Campus' : 'Off Campus'}
-                      </span>
-                    </button>
-                  ))}
                 </div>
+              </header>
+
+              {activeTab === 'register' ? (
+                <GuestRegistrationForm onSuccess={loadLogs} />
+              ) : (
+                <GuardRegisterLaptopForm />
               )}
-            </div>
+            </section>
           )}
 
-          {record?.type === 'guest' && (
-            <GuestCard guest={record} onRefresh={refreshRecord} />
-          )}
-
-          {record?.type === 'laptop' && (
-            <div style={styles.card}>
-              <h2 style={styles.cardTitle}>Laptop Details</h2>
-              {actionMsg && <div style={styles.successBox}>{actionMsg}</div>}
-              {actionError && <div style={styles.errorBox}>{actionError}</div>}
-              {status === 'BLOCKED' && <div style={styles.blockedAlert}>🚫 This laptop is BLOCKED. No entry or exit is permitted.</div>}
-              {securityStatus === 'STOLEN' && <div style={styles.stolenAlert}>🚨 SECURITY ALERT: This laptop is reported STOLEN. Exit approval is not allowed.{record.report_reason ? <div style={styles.alertReason}>Reason: {record.report_reason}</div> : null}</div>}
-              {securityStatus === 'LOST' && <div style={styles.lostAlert}>⚠️ This laptop is reported LOST.{record.report_reason ? <div style={styles.alertReason}>Reason: {record.report_reason}</div> : null}</div>}
-              <div style={styles.laptopContent}>
-                <div style={styles.photoColumns}>
-                  <div style={styles.photoWrap}>{record.photo_url ? <img src={buildPhotoUrl(record.photo_url)} alt={`${record.brand} laptop`} style={styles.photo} /> : <div style={styles.noPhoto}>💻</div>}<div style={styles.photoLabel}>Laptop Photo</div></div>
-                  <div style={styles.photoWrap}>{record.student_photo_url ? <img src={buildPhotoUrl(record.student_photo_url)} alt={`${record.owner_name} student`} style={styles.photo} /> : <div style={styles.noPhoto}>👤</div>}<div style={styles.photoLabel}>Student Photo</div></div>
-                </div>
-                <div style={styles.details}>
-                  <Row label="Owner" value={record.student_full_name || record.owner_name} />
-                  <Row label="Student ID" value={record.student_id || 'N/A'} />
-                  <Row label="Email" value={record.owner_email || 'N/A'} />
-                  <Row label="Brand" value={record.brand} />
-                  <Row label="Model" value={record.model} />
-                  <Row label="Serial Number" value={record.serial_number} />
-                  <div style={styles.detailRow}><span style={styles.detailLabel}>Status</span><span style={{ ...styles.badge, ...statusStyle(status) }}>{statusLabel(status)}</span></div>
-                  <div style={styles.detailRow}><span style={styles.detailLabel}>Security</span><span style={{ ...styles.badge, ...securityStatusStyle(securityStatus) }}>{securityStatusLabel(securityStatus)}</span></div>
-                  {record.reported_at && <Row label="Reported At" value={new Date(record.reported_at).toLocaleString()} />}
-                  <div style={styles.detailRow}><span style={styles.detailLabel}>Campus</span><span style={{ ...styles.badge, backgroundColor: record.is_in_campus ? '#e6ffed' : '#fff0f0', color: record.is_in_campus ? '#2e7d32' : '#c62828' }}>{record.is_in_campus ? '✅ On Campus' : '🏠 Off Campus'}</span></div>
-                </div>
-              </div>
-              <div style={styles.actions}>{status === 'PENDING' && <button style={{ ...styles.btnAction, ...styles.btnVerify }} onClick={() => doLaptopAction('verify', verifyLaptop)} disabled={!!actionLoading}>{actionLoading === 'verify' ? 'Verifying…' : '✅ Verify Laptop'}</button>}{status === 'VERIFIED' && <><button style={{ ...styles.btnAction, ...styles.btnEntry }} onClick={() => doLaptopAction('entry', logEntry)} disabled={!!actionLoading}>{actionLoading === 'entry' ? 'Logging…' : '🔵 Allow Entry'}</button><button style={{ ...styles.btnAction, ...styles.btnExit }} onClick={() => doLaptopAction('exit', logExit)} disabled={!!actionLoading || securityStatus === 'STOLEN'}>{securityStatus === 'STOLEN' ? '🚨 Exit Blocked' : actionLoading === 'exit' ? 'Logging…' : '🟡 Allow Exit'}</button></>}{(status === 'PENDING' || status === 'VERIFIED') && <button style={{ ...styles.btnAction, ...styles.btnBlock }} onClick={() => setBlockReasonModal(true)} disabled={!!actionLoading}>{actionLoading === 'block' ? 'Blocking…' : '🚫 Block Laptop'}</button>}</div>
-            </div>
-          )}
-
-          <div style={styles.card}>
-            <div style={styles.cardHeaderRow}>
+          <section style={styles.card} className="guard-card guard-log">
+            <header style={styles.cardHeader} className="guard-card-header">
               <div>
-                <h2 style={styles.cardTitle}>Recent Gate Activity</h2>
-                <div style={styles.cardSubTitle}>Live records sorted by time, guard, or owner.</div>
+                <h2 style={styles.cardTitle}>Gate activity log</h2>
+                <p style={styles.cardSubtitle}>Every entry and exit recorded at the gate, newest first.</p>
               </div>
-            </div>
-            <div style={styles.filterBar}>
+              <button
+                type="button"
+                className="guard-btn guard-btn-outline guard-btn-sm"
+                onClick={handleRefresh}
+                disabled={refreshing}
+              >
+                <Icon
+                  name="refresh"
+                  size={15}
+                  style={refreshing ? { animation: 'guard-spin .8s linear infinite' } : undefined}
+                />
+                {refreshing ? 'Refreshing…' : 'Refresh'}
+              </button>
+            </header>
+
+            <div style={styles.filterBar} className="guard-filters">
               {filterButtons.map((filter) => (
                 <button
                   key={filter.id}
                   type="button"
-                  style={{
-                    ...styles.filterButton,
-                    ...(tableFilter === filter.id ? styles.filterButtonActive : {}),
+                  className={`guard-filter${tableFilter === filter.id ? ' is-active' : ''}`}
+                  style={styles.filterButton}
+                  onClick={() => {
+                    setTableFilter(filter.id)
+                    setTablePage(1)
                   }}
-                  onClick={() => { setTableFilter(filter.id); setTablePage(1) }}
+                  aria-pressed={tableFilter === filter.id}
                 >
                   {filter.label}
                 </button>
               ))}
             </div>
+
             <div style={styles.tableWrap}>
-              <table style={styles.table}>
+              <table style={styles.table} className="guard-table">
                 <thead>
                   <tr>
-                    <th style={styles.th}>Status</th>
-                    <th style={styles.th} onClick={() => { setSortKey('time'); setSortDirection(sortKey === 'time' && sortDirection === 'asc' ? 'desc' : 'asc') }}>
-                      Time {sortKey === 'time' ? (sortDirection === 'asc' ? '↑' : '↓') : '↕'}
+                    <th scope="col" style={styles.th}>Event</th>
+                    <th
+                      scope="col"
+                      style={styles.th}
+                      aria-sort={
+                        sortKey === 'time'
+                          ? sortDirection === 'asc' ? 'ascending' : 'descending'
+                          : 'none'
+                      }
+                    >
+                      <button type="button" style={styles.thButton} onClick={() => sortBy('time')}>
+                        Date & time
+                        <Icon name="sort" size={12} />
+                      </button>
                     </th>
-                    <th style={styles.th} onClick={() => { setSortKey('guard'); setSortDirection(sortKey === 'guard' && sortDirection === 'asc' ? 'desc' : 'asc') }}>
-                      Guard {sortKey === 'guard' ? (sortDirection === 'asc' ? '↑' : '↓') : '↕'}
+                    <th
+                      scope="col"
+                      style={styles.th}
+                      aria-sort={
+                        sortKey === 'guard'
+                          ? sortDirection === 'asc' ? 'ascending' : 'descending'
+                          : 'none'
+                      }
+                    >
+                      <button type="button" style={styles.thButton} onClick={() => sortBy('guard')}>
+                        Officer
+                        <Icon name="sort" size={12} />
+                      </button>
                     </th>
-                    <th style={styles.th} onClick={() => { setSortKey('owner'); setSortDirection(sortKey === 'owner' && sortDirection === 'asc' ? 'desc' : 'asc') }}>
-                      Owner {sortKey === 'owner' ? (sortDirection === 'asc' ? '↑' : '↓') : '↕'}
+                    <th
+                      scope="col"
+                      style={styles.th}
+                      aria-sort={
+                        sortKey === 'owner'
+                          ? sortDirection === 'asc' ? 'ascending' : 'descending'
+                          : 'none'
+                      }
+                    >
+                      <button type="button" style={styles.thButton} onClick={() => sortBy('owner')}>
+                        Owner / guest
+                        <Icon name="sort" size={12} />
+                      </button>
                     </th>
-                    <th style={styles.th}>Device</th>
+                    <th scope="col" style={styles.th}>Device</th>
                   </tr>
                 </thead>
                 <tbody>
                   {displayedLogs.length === 0 ? (
                     <tr>
-                      <td colSpan="5" style={styles.emptyStateCell}>
-                        <div style={styles.emptyStateIllustration}>📭</div>
-                        <div style={styles.emptyStateTitle}>No activity matches this filter.</div>
-                        <div style={styles.emptyStateText}>Try another filter or refresh the dashboard to show the latest records.</div>
+                      <td colSpan="5" style={styles.emptyCell}>
+                        <div style={styles.emptyIcon}>
+                          <Icon name="list" size={22} />
+                        </div>
+                        <div style={styles.emptyTitle}>No gate activity to show</div>
+                        <p style={styles.emptyText}>
+                          Records will appear here as laptops and guest passes move through the gate.
+                        </p>
                       </td>
                     </tr>
-                  ) : displayedLogs.map((log, index) => {
-                    const isGuest = log.type === 'guest'
-                    const badgeColor = log.action === 'ENTRY' ? { backgroundColor: '#dbeafe', color: '#1e3a8a' } : log.action === 'EXIT' ? { backgroundColor: '#fff7cd', color: '#92400e' } : { backgroundColor: '#fee2e2', color: '#9b1c1c' }
-                    return (
-                      <tr key={log.id} style={index % 2 === 0 ? styles.tableRowAlt : {}}>
-                        <td style={styles.td}>
-                          <span style={{ ...styles.statusBadge, ...badgeColor }}>{log.action}</span>
-                          {isGuest && <span style={styles.guestBadge}>👤 Guest</span>}
-                        </td>
-                        <td style={styles.td}>{formatActivityTime(log.scanned_at)}</td>
-                        <td style={styles.td}>{log.scanned_by_name}</td>
-                        <td style={styles.td}>{isGuest ? log.guest_name : log.owner_name}</td>
-                        <td style={styles.td}>{isGuest ? log.guest_brand || 'Guest device' : `${log.brand || '—'} ${log.serial_number || ''}`}</td>
-                      </tr>
-                    )
-                  })}
+                  ) : (
+                    displayedLogs.map((log, index) => {
+                      const isGuest = log.type === 'guest'
+                      const when = formatActivity(log.scanned_at)
+                      const owner = isGuest ? log.guest_name : log.owner_name
+                      const device = isGuest
+                        ? log.guest_brand || 'Guest device'
+                        : [log.brand, log.serial_number].filter(Boolean).join(' · ') || '—'
+
+                      return (
+                        <tr
+                          key={log.id || `${log.scanned_at}-${index}`}
+                          className="guard-row"
+                          style={index % 2 === 1 ? styles.rowAlt : undefined}
+                        >
+                          <td className="guard-td-event" style={styles.td}>
+                            <div style={styles.eventCell}>
+                              <ActionBadge action={log.action} />
+                              {isGuest && (
+                                <span style={styles.guestTag}>
+                                  <Icon name="user" size={11} />
+                                  Guest
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="guard-td-when" style={styles.td}>
+                            <div style={styles.timeCell}>
+                              <span style={styles.timeDate}>{when.date}</span>
+                              <span style={styles.timeValue}>{when.time}</span>
+                            </div>
+                          </td>
+                          <td className="guard-td-officer" style={styles.td}>{log.scanned_by_name || '—'}</td>
+                          <td className="guard-td-owner" style={{ ...styles.td, color: C.text, fontWeight: 600 }}>{owner || '—'}</td>
+                          <td className="guard-td-device" style={styles.td}>{device}</td>
+                        </tr>
+                      )
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
-            <div style={styles.paginationRow}>
-              <button style={styles.pageButton} type="button" disabled={tablePage === 1} onClick={() => setTablePage((p) => Math.max(1, p - 1))}>Previous</button>
-              <span style={styles.pageStatus}>Page {tablePage} of {pageCount}</span>
-              <button style={styles.pageButton} type="button" disabled={tablePage === pageCount} onClick={() => setTablePage((p) => Math.min(pageCount, p + 1))}>Next</button>
+
+
+            <div style={styles.pagination}>
+              <span style={styles.pageInfo}>
+                {sortedLogs.length === 0
+                  ? '0 records'
+                  : `Showing ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, sortedLogs.length)} of ${sortedLogs.length}`}
+                {lastSynced ? ` · Synced ${lastSynced.toLocaleTimeString('en-GB')}` : ''}
+              </span>
+              <div style={styles.pageActions}>
+                <button
+                  type="button"
+                  className="guard-btn guard-btn-outline guard-btn-sm"
+                  onClick={() => setTablePage((page) => Math.max(1, page - 1))}
+                  disabled={currentPage === 1}
+                >
+                  <Icon name="chevronLeft" size={14} />
+                  Previous
+                </button>
+                <span style={styles.pageStatus}>Page {currentPage} of {pageCount}</span>
+                <button
+                  type="button"
+                  className="guard-btn guard-btn-outline guard-btn-sm"
+                  onClick={() => setTablePage((page) => Math.min(pageCount, page + 1))}
+                  disabled={currentPage === pageCount}
+                >
+                  Next
+                  <Icon name="chevronRight" size={14} />
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
+          </section>
+        </main>
       </div>
 
       <AASTUFooter />
+
+      {notificationsOpen && (
+        <div
+          style={styles.notificationOverlay}
+          role="presentation"
+          onClick={() => setNotificationsOpen(false)}
+        >
+          <aside
+            style={styles.notificationDrawer}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Notifications"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header style={styles.notificationHeader}>
+              <div>
+                <h2 style={styles.notificationTitle}>Notifications</h2>
+                <p style={styles.notificationSubtitle}>
+                  {unreadNotifications > 0
+                    ? `${unreadNotifications} unread notification${unreadNotifications === 1 ? '' : 's'}`
+                    : 'You are all caught up.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="guard-btn guard-btn-outline guard-btn-sm"
+                onClick={() => setNotificationsOpen(false)}
+                aria-label="Close notifications"
+              >
+                <Icon name="close" size={15} />
+              </button>
+            </header>
+
+            <div style={styles.notificationToolbar}>
+              <button
+                type="button"
+                className="guard-btn guard-btn-outline guard-btn-sm"
+                onClick={handleMarkNotificationsRead}
+                disabled={markingRead || unreadNotifications === 0}
+              >
+                <Icon name="check" size={14} />
+                {markingRead ? 'Marking…' : 'Mark all as read'}
+              </button>
+            </div>
+
+            <div style={styles.notificationList}>
+              {notifications.length === 0 ? (
+                <div style={styles.notificationEmpty}>
+                  <div style={styles.emptyIcon}>
+                    <Icon name="bell" size={22} />
+                  </div>
+                  <div style={styles.emptyTitle}>No notifications</div>
+                  <p style={styles.emptyText}>
+                    Reports and verification updates will appear here as they happen.
+                  </p>
+                </div>
+              ) : (
+                notifications.map((notification) => (
+                  <article
+                    key={notification.id}
+                    style={{
+                      ...styles.notificationItem,
+                      ...(notification.isRead ? {} : styles.notificationItemUnread),
+                    }}
+                  >
+                    <div style={styles.notificationItemTop}>
+                      <strong style={styles.notificationItemTitle}>
+                        {notification.title || 'Notification'}
+                      </strong>
+                      {!notification.isRead && <span style={styles.notificationUnreadDot} />}
+                    </div>
+                    <p style={styles.notificationItemBody}>{notification.body || ''}</p>
+                    <span style={styles.notificationItemTime}>
+                      {formatNotificationDate(notification.createdAt)}
+                    </span>
+                  </article>
+                ))
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
     </div>
   )
 }
 
-function Row({ label, value }) {
+function StatCard({ label, value, hint, icon, tone }) {
+  const palette = TONES[tone] || TONES.info
   return (
-    <div style={styles.detailRow}>
-      <span style={styles.detailLabel}>{label}</span>
-      <span style={styles.detailValue}>{value}</span>
+    <div style={styles.statCard} className="guard-stat">
+      <div style={styles.statTop}>
+        <span style={styles.statLabel}>{label}</span>
+        <span
+          style={{
+            ...styles.statIcon,
+            backgroundColor: palette.bg,
+            color: palette.color,
+            border: `1px solid ${palette.border}`,
+          }}
+        >
+          <Icon name={icon} size={16} />
+        </span>
+      </div>
+      <div style={styles.statValue}>{value}</div>
+      <div style={styles.statHint} className="guard-stat-hint">{hint}</div>
     </div>
   )
 }
+
+// ─── Styles ──────────────────────────────────────────────────────────────────
 
 const styles = {
-  container: { minHeight: '100vh', backgroundColor: '#e8ecff', color: '#1f2937', display: 'flex', flexDirection: 'column', fontFamily: 'Inter, system-ui, sans-serif' },
-  pageHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '22px', padding: '28px 24px 20px', background: 'linear-gradient(135deg, #1a237e 0%, #283593 52%, #3949ab 100%)', boxShadow: '0 18px 60px rgba(15,23,42,0.14)', position: 'sticky', top: 0, zIndex: 90, borderBottom: '1px solid rgba(255,255,255,0.14)', flexWrap: 'wrap' },
-  brandLabel: { fontSize: '12px', letterSpacing: '0.28em', textTransform: 'uppercase', color: '#f9d423', fontWeight: 700 },
-  pageHeadline: { marginTop: '10px', fontSize: 'clamp(24px, 3vw, 32px)', fontWeight: 800, lineHeight: 1.05, color: '#fff' },
-  pageDetail: { marginTop: '12px', maxWidth: '640px', color: 'rgba(255,255,255,0.84)', fontSize: '0.98rem', lineHeight: 1.8 },
-  headerActions: { display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' },
-  mobileSidebarToggle: { display: 'none', minWidth: 0, border: '1px solid rgba(255,255,255,0.22)', background: 'rgba(255,255,255,0.12)', color: '#fff', borderRadius: '14px', padding: '12px 14px', cursor: 'pointer', fontSize: '18px' },
-  clockPill: { display: 'grid', gap: '4px', padding: '12px 18px', borderRadius: '16px', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.2)', minWidth: '180px', textAlign: 'right', color: '#fff' },
-  notificationBtn: { position: 'relative', border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.12)', color: '#fff', borderRadius: '16px', padding: '12px 16px', cursor: 'pointer', fontSize: '18px' },
-  bellIcon: { fontSize: '18px' },
-  notificationBadge: { position: 'absolute', top: '6px', right: '6px', minWidth: '20px', height: '20px', borderRadius: '999px', backgroundColor: '#f9d423', color: '#1a237e', fontSize: '11px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 6px' },
-  langMenu: { position: 'relative' },
-  langBtn: { border: '1px solid rgba(255,255,255,0.22)', background: 'rgba(255,255,255,0.12)', borderRadius: '16px', color: '#fff', padding: '12px 16px', cursor: 'pointer', fontSize: '14px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' },
-  langDropdown: { position: 'absolute', right: 0, top: 'calc(100% + 12px)', backgroundColor: '#fff', borderRadius: '18px', boxShadow: '0 18px 40px rgba(15,23,42,0.16)', overflow: 'hidden', minWidth: '180px', zIndex: 98 },
-  langOption: { width: '100%', textAlign: 'left', padding: '12px 16px', border: 'none', background: 'transparent', color: '#1f2937', fontSize: '14px', fontWeight: 600, cursor: 'pointer' },
-  logoutBtn: { border: '1px solid rgba(255,255,255,0.3)', background: 'rgba(220,53,69,0.15)', borderRadius: '16px', color: '#fff', padding: '12px 16px', cursor: 'pointer', fontSize: '14px', fontWeight: 700, transition: 'all 0.2s ease', whiteSpace: 'nowrap' },
-  main: { display: 'flex', gap: '24px', padding: '24px 20px 32px', boxSizing: 'border-box', minHeight: 'calc(100vh - 132px)', alignItems: 'flex-start', flexWrap: 'wrap' },
-  sidebar: { width: '94px', minWidth: '94px', backgroundColor: '#fff', borderRadius: '24px', padding: '18px 12px', boxShadow: '0 18px 40px rgba(15,23,42,0.08)', position: 'sticky', top: '120px', alignSelf: 'flex-start', display: 'flex', flexDirection: 'column', gap: '16px', transition: 'transform 0.24s ease, opacity 0.24s ease' },
-  sidebarOpen: { transform: 'translateX(0)', opacity: 1 },
-  sidebarClosed: { transform: 'translateX(-140%)', opacity: 0.02 },
-  sidebarBrand: { color: '#1a237e', fontSize: '10px', fontWeight: 700, letterSpacing: '0.22em', textTransform: 'uppercase', textAlign: 'center' },
-  sidebarNav: { display: 'flex', flexDirection: 'column', gap: '14px', alignItems: 'center' },
-  sidebarButton: { all: 'unset', width: '58px', height: '58px', borderRadius: '18px', backgroundColor: '#f8fafc', display: 'grid', placeItems: 'center', cursor: 'pointer', boxShadow: '0 12px 30px rgba(15,23,42,0.08)', transition: 'transform 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease' },
-  sidebarButtonActive: { backgroundColor: '#1a237e', color: '#fff', boxShadow: '0 14px 34px rgba(26,35,126,0.24)', transform: 'translateY(-1px)' },
-  sidebarIcon: { fontSize: '22px' },
-  content: { flex: 1, minWidth: '320px', display: 'flex', flexDirection: 'column', gap: '24px', width: '100%', maxWidth: '1200px', boxSizing: 'border-box' },
-  workspaceGrid: { display: 'grid', gridTemplateColumns: '1.3fr 0.7fr', gap: '20px', marginBottom: '10px' },
-  workspaceCard: { padding: '26px', borderRadius: '24px', backgroundColor: '#fff', boxShadow: '0 18px 40px rgba(15,23,42,0.08)', minHeight: '140px' },
-  workspaceCardAccent: { padding: '26px', borderRadius: '24px', background: 'linear-gradient(135deg, #1a237e 0%, #283593 100%)', color: '#fff', boxShadow: '0 18px 40px rgba(15,23,42,0.14)', minHeight: '140px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' },
-  workspaceTitle: { margin: 0, fontSize: '18px', fontWeight: 700, color: '#0f172a' },
-  workspaceCopy: { marginTop: '10px', color: '#475569', lineHeight: 1.75 },
-  workspaceStatLabel: { fontSize: '13px', letterSpacing: '0.18em', textTransform: 'uppercase', color: '#c5d6ff', opacity: 0.95 },
-  workspaceStatValue: { marginTop: '14px', fontSize: '44px', fontWeight: 800, color: '#fff' },
-  workspaceSmall: { marginTop: '10px', color: 'rgba(255,255,255,0.85)', fontSize: '13px', lineHeight: 1.7 },
-  card: { backgroundColor: '#fff', borderRadius: '24px', padding: '32px', boxShadow: '0 18px 40px rgba(15,23,42,0.08)' },
-  cardHeaderRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '18px', flexWrap: 'wrap', marginBottom: '22px' },
-  cardSubTitle: { color: '#475569', fontSize: '14px', marginTop: '6px' },
-  statusPillRow: { display: 'flex', alignItems: 'center', gap: '10px' },
-  pulseLabel: { padding: '10px 16px', borderRadius: '999px', backgroundColor: '#e8f1ff', color: '#1e3a8a', fontSize: '13px', fontWeight: 600 },
-  searchForm: { display: 'flex', flexDirection: 'column', gap: '20px' },
-  toggleGroup: { display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '8px' },
-  toggleButton: { flex: 1, minWidth: '120px', borderRadius: '999px', border: '1px solid #c7d2e8', backgroundColor: '#fff', color: '#1f2937', padding: '12px 18px', fontWeight: 700, cursor: 'pointer', transition: 'all 0.2s ease' },
-  toggleButtonActive: { backgroundColor: '#1a237e', borderColor: '#1a237e', color: '#fff', boxShadow: '0 12px 24px rgba(26,35,126,0.14)' },
-  searchRow: { display: 'flex', gap: '12px', flexWrap: 'wrap' },
-  searchFieldWrapper: { position: 'relative', flex: 1, minWidth: '240px' },
-  searchInput: { width: '100%', padding: '16px 170px 16px 20px', borderRadius: '18px', border: '2px solid #cbd5e1', fontSize: '15px', outline: 'none', boxSizing: 'border-box', backgroundColor: '#fff', color: '#1f2937', boxShadow: '0 4px 16px rgba(15,23,42,0.05)' },
-  validationBadge: { position: 'absolute', right: '16px', top: '50%', transform: 'translateY(-50%)', borderRadius: '999px', padding: '8px 14px', fontSize: '12px', fontWeight: 700, boxShadow: '0 6px 20px rgba(15,23,42,0.08)' },
-  actionButtonGroup: { display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' },
-  btnPrimary: { padding: '14px 24px', borderRadius: '16px', border: 'none', background: 'linear-gradient(135deg, #1a237e 0%, #283593 100%)', color: '#fff', fontWeight: 700, cursor: 'pointer', minWidth: '140px', transition: 'transform 0.2s ease, box-shadow 0.2s ease' },
-  btnPrimaryHover: { transform: 'translateY(-1px)', boxShadow: '0 14px 30px rgba(26,35,126,0.18)' },
-  btnQR: { position: 'relative', overflow: 'hidden', padding: '14px 24px', borderRadius: '16px', border: '1px solid #f9d423', backgroundColor: '#fff9e5', color: '#b45309', fontWeight: 700, cursor: 'pointer', minWidth: '150px', transition: 'transform 0.2s ease' },
-  scanLine: { position: 'absolute', left: 0, right: 0, top: '0%', height: '2px', background: 'linear-gradient(90deg, transparent, rgba(249,212,35,0.85), transparent)', animation: 'scan-line 2.4s infinite ease-in-out' },
-  entityList: { borderRadius: '20px', border: '1px solid #e2e8f0', backgroundColor: '#fff', padding: '20px', boxShadow: '0 8px 30px rgba(15,23,42,0.05)' },
-  entityListText: { margin: 0, marginBottom: '14px', fontSize: '13px', color: '#475569' },
-  entityListItem: { width: '100%', textAlign: 'left', borderRadius: '16px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', padding: '18px 20px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', gap: '16px', alignItems: 'center', transition: 'background 0.2s ease, border-color 0.2s ease' },
-  entityTitle: { fontSize: '15px', fontWeight: 700, color: '#111827' },
-  entityMeta: { marginTop: '6px', fontSize: '13px', color: '#64748b' },
-  entityCode: { fontFamily: 'monospace', color: '#1a237e' },
-  entityBadge: { minWidth: '92px', textAlign: 'center', borderRadius: '999px', fontSize: '12px', fontWeight: 700, padding: '8px 12px' },
-  filterBar: { display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '20px' },
-  filterButton: { padding: '10px 16px', borderRadius: '999px', border: '1px solid #cbd5e1', backgroundColor: '#fff', color: '#1f2937', cursor: 'pointer', fontWeight: 600, transition: 'all 0.2s ease' },
-  filterButtonActive: { backgroundColor: '#1a237e', borderColor: '#1a237e', color: '#fff', boxShadow: '0 10px 30px rgba(26,35,126,0.16)' },
-  tableWrap: { overflowX: 'auto', borderRadius: '22px', boxShadow: '0 14px 40px rgba(15,23,42,0.08)' },
-  table: { width: '100%', borderCollapse: 'collapse', minWidth: '760px' },
-  th: { textAlign: 'left', padding: '16px 18px', color: '#1f2937', fontWeight: 700, fontSize: '13px', letterSpacing: '0.01em', borderBottom: '2px solid #e2e8f0', cursor: 'pointer', userSelect: 'none' },
-  td: { padding: '16px 18px', borderBottom: '1px solid #e5e7eb', color: '#374151', fontSize: '14px' },
-  tableRowAlt: { backgroundColor: '#f8fafc' },
-  statusBadge: { display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '8px 12px', borderRadius: '999px', fontSize: '12px', fontWeight: 700, letterSpacing: '0.01em' },
-  emptyStateCell: { padding: '44px 0', textAlign: 'center', color: '#475569' },
-  emptyStateIllustration: { fontSize: '40px', marginBottom: '16px' },
-  emptyStateTitle: { fontSize: '18px', fontWeight: 700, marginBottom: '8px' },
-  emptyStateText: { fontSize: '14px', color: '#64748b', lineHeight: 1.7 },
-  paginationRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginTop: '18px', flexWrap: 'wrap' },
-  pageButton: { padding: '10px 18px', borderRadius: '999px', border: '1px solid #cbd5e1', backgroundColor: '#fff', color: '#1a237e', cursor: 'pointer', fontWeight: 700, minWidth: '110px' },
-  pageStatus: { color: '#475569', fontSize: '14px' },
-  // Legacy styles still used by some card components
-  errorBox: { backgroundColor: '#fff0f0', color: '#c62828', padding: '12px 16px', borderRadius: '16px', marginTop: '16px', fontSize: '14px' },
-  successBox: { backgroundColor: '#e8f5e9', color: '#166534', padding: '12px 16px', borderRadius: '16px', marginBottom: '16px', fontSize: '14px' },
-  blockedAlert: { backgroundColor: '#ffebee', color: '#b91c1c', padding: '16px', borderRadius: '16px', marginBottom: '20px', fontWeight: 700, border: '1px solid #fca5a5' },
-  stolenAlert: { backgroundColor: '#ffebee', color: '#b91c1c', padding: '16px', borderRadius: '16px', marginBottom: '20px', fontWeight: 700, border: '1px solid #fca5a5' },
-  lostAlert: { backgroundColor: '#fff7cd', color: '#92400e', padding: '16px', borderRadius: '16px', marginBottom: '20px', fontWeight: 700, border: '1px solid #facc15' },
-  alertReason: { marginTop: 8, fontSize: 13, fontWeight: 600 },
-  laptopContent: { display: 'flex', gap: '24px', flexWrap: 'wrap', marginBottom: '24px' },
-  photoColumns: { display: 'flex', gap: '16px', flexWrap: 'wrap' },
-  photoWrap: { flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' },
-  photo: { width: '160px', height: '160px', objectFit: 'cover', borderRadius: '16px', border: '3px solid #f9d423' },
-  noPhoto: { width: '160px', height: '160px', borderRadius: '16px', backgroundColor: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '44px', border: '2px dashed #cbd5e1' },
-  photoLabel: { fontSize: '13px', color: '#475569', fontWeight: 600 },
-  details: { flex: 1, display: 'flex', flexDirection: 'column', gap: '12px' },
-  detailRow: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' },
-  detailLabel: { fontWeight: 700, color: '#334155', minWidth: '120px', fontSize: '13px' },
-  detailValue: { color: '#1f2937', fontSize: '14px' },
-  badge: { padding: '6px 14px', borderRadius: '999px', fontSize: '12px', fontWeight: 700 },
-  actions: { display: 'flex', gap: '12px', flexWrap: 'wrap' },
-  btnAction: { padding: '12px 22px', borderRadius: '14px', border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: '14px' },
-  btnVerify: { backgroundColor: '#e8f5e9', color: '#166534', border: '1px solid #6ee7b7' },
-  btnEntry: { backgroundColor: '#dbeafe', color: '#1e3a8a', border: '1px solid #93c5fd' },
-  btnExit: { backgroundColor: '#fff7cd', color: '#92400e', border: '1px solid #fde68a' },
-  btnBlock: { backgroundColor: '#fee2e2', color: '#b91c1c', border: '1px solid #fca5a5' },
-  // legacy support
-  field: { marginBottom: '16px' },
-  label: { display: 'block', marginBottom: '8px', fontSize: '14px', fontWeight: '600', color: '#334155' },
-  input: { width: '100%', padding: '14px 18px', borderRadius: '14px', border: '2px solid #cbd5e1', fontSize: '14px', outline: 'none', boxSizing: 'border-box', backgroundColor: '#fff', color: '#1f2937', boxShadow: '0 4px 16px rgba(15,23,42,0.05)' },
-  guestCodeBox: { backgroundColor: '#fff8e1', border: '2px solid #facc15', borderRadius: '14px', padding: '20px', textAlign: 'center', marginBottom: '24px' },
-  guestCodeLabel: { fontSize: '14px', color: '#b45309', marginBottom: '12px', fontWeight: 700 },
-  guestCodeNumber: { fontSize: '52px', fontWeight: 800, fontFamily: 'monospace', letterSpacing: '8px', color: '#1e3a8a', backgroundColor: '#fff', padding: '16px', borderRadius: '14px', marginBottom: '8px' },
-  guestCodeHint: { fontSize: '12px', color: '#6b7280' },
+  shell: {
+    minHeight: '100vh',
+    display: 'flex',
+    flexDirection: 'column',
+    backgroundColor: C.surface,
+    color: C.text,
+    fontFamily: C.font,
+    WebkitFontSmoothing: 'antialiased',
+  },
+
+  pageBand: {
+    background: 'linear-gradient(180deg, #FFFFFF 0%, #FBFCFE 100%)',
+    borderBottom: `1px solid ${C.border}`,
+  },
+  pageBandInner: {
+    width: '100%',
+    maxWidth: 1320,
+    margin: '0 auto',
+    padding: '24px 28px 22px',
+    display: 'flex',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 24,
+    flexWrap: 'wrap',
+  },
+  pageTitle: {
+    margin: '8px 0 0',
+    fontSize: 'clamp(24px, 3vw, 31px)',
+    lineHeight: 1.15,
+    fontWeight: 700,
+    letterSpacing: '-0.02em',
+    color: C.text,
+  },
+  pageDescription: {
+    margin: '8px 0 0',
+    maxWidth: 620,
+    fontSize: 14,
+    lineHeight: 1.6,
+    color: C.textSoft,
+  },
+  pageMeta: { display: 'flex', alignItems: 'center', gap: 10 },
+  clockBox: {
+    padding: '9px 14px',
+    border: `1px solid ${C.border}`,
+    borderRadius: 10,
+    backgroundColor: C.card,
+    minWidth: 168,
+  },
+  clockLabel: {
+    fontSize: 14,
+    fontWeight: 700,
+    color: C.muted,
+  },
+  clockValue: {
+    marginTop: 2,
+    fontSize: 20,
+    lineHeight: 1.2,
+    fontWeight: 700,
+    fontVariantNumeric: 'tabular-nums',
+    letterSpacing: '0.02em',
+    color: C.text,
+  },
+  clockDate: { marginTop: 1, fontSize: 14, color: C.textSoft },
+  systemBox: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    padding: '9px 13px',
+    border: `1px solid ${C.greenBorder}`,
+    borderRadius: 10,
+    backgroundColor: C.greenSoft,
+    color: C.green,
+    fontSize: 14,
+    fontWeight: 600,
+  },
+  onlineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: '50%',
+    backgroundColor: C.green,
+    boxShadow: '0 0 0 3px rgba(19, 122, 75, 0.14)',
+  },
+  notificationButton: {
+    position: 'relative',
+    padding: '0 12px',
+    minHeight: 42,
+  },
+  notificationBadge: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    minWidth: 18,
+    height: 18,
+    padding: '0 4px',
+    borderRadius: 999,
+    backgroundColor: C.red,
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: 700,
+    display: 'grid',
+    placeItems: 'center',
+    border: '2px solid #fff',
+  },
+  notificationOverlay: {
+    position: 'fixed',
+    inset: 0,
+    zIndex: 700,
+    display: 'flex',
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(9, 16, 31, 0.4)',
+  },
+  notificationDrawer: {
+    width: 'min(420px, 100%)',
+    height: '100%',
+    display: 'flex',
+    flexDirection: 'column',
+    backgroundColor: C.card,
+    boxShadow: '-16px 0 40px rgba(9, 16, 31, 0.18)',
+    animation: 'guard-fade .2s ease',
+  },
+  notificationHeader: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+    padding: '20px 20px 14px',
+    borderBottom: `1px solid ${C.border}`,
+  },
+  notificationTitle: { margin: '4px 0 0', fontSize: 18, fontWeight: 700, color: C.text },
+  notificationSubtitle: { margin: '4px 0 0', fontSize: 14, color: C.muted },
+  notificationToolbar: {
+    padding: '10px 20px',
+    borderBottom: `1px solid ${C.border}`,
+    backgroundColor: '#FBFCFE',
+  },
+  notificationList: { flex: 1, overflowY: 'auto' },
+  notificationItem: {
+    padding: '14px 20px',
+    borderBottom: `1px solid ${C.border}`,
+    backgroundColor: C.card,
+  },
+  notificationItemUnread: { backgroundColor: C.navySoft },
+  notificationItemTop: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  notificationItemTitle: { fontSize: 14, fontWeight: 700, color: C.text },
+  notificationItemBody: { margin: '5px 0 0', fontSize: 14, lineHeight: 1.55, color: C.textSoft },
+  notificationItemTime: {
+    display: 'block',
+    marginTop: 7,
+    fontSize: 14,
+    fontWeight: 600,
+    letterSpacing: '0.03em',
+    color: C.muted,
+  },
+  notificationUnreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: '50%',
+    backgroundColor: C.navy,
+    flexShrink: 0,
+  },
+  notificationEmpty: { padding: '48px 24px', textAlign: 'center' },
+
+  layout: {
+    width: '100%',
+    maxWidth: 1320,
+    margin: '0 auto',
+    padding: '22px 28px 40px',
+    display: 'grid',
+    gridTemplateColumns: '272px minmax(0, 1fr)',
+    gap: 22,
+    alignItems: 'start',
+    flex: 1,
+    boxSizing: 'border-box',
+  },
+  sidebar: {
+    position: 'sticky',
+    top: 92,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 14,
+    padding: 14,
+    backgroundColor: C.card,
+    border: `1px solid ${C.border}`,
+    borderRadius: 14,
+    boxShadow: shadow.card,
+  },
+  nav: { display: 'flex', flexDirection: 'column', gap: 5 },
+  navItem: {
+    width: '100%',
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: 11,
+    padding: '10px 10px',
+    border: '1px solid transparent',
+    borderRadius: 10,
+    backgroundColor: 'transparent',
+    color: C.textSoft,
+    textAlign: 'left',
+    cursor: 'pointer',
+  },
+  navItemActive: {
+    backgroundColor: C.navy,
+    color: '#fff',
+    boxShadow: '0 10px 22px -12px rgba(0, 51, 160, 0.6)',
+  },
+  navIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    display: 'grid',
+    placeItems: 'center',
+    backgroundColor: C.surface,
+    color: C.navy,
+    flexShrink: 0,
+  },
+  navIconActive: { backgroundColor: 'rgba(255,255,255,0.14)', color: C.gold },
+  navItemLabel: { display: 'block', fontSize: 14, fontWeight: 700, lineHeight: 1.25 },
+  navItemCopy: { display: 'block', marginTop: 2, fontSize: 14, lineHeight: 1.4, color: C.muted },
+  sideNote: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: 9,
+    padding: 12,
+    borderRadius: 10,
+    border: `1px solid ${C.goldBorder}`,
+    backgroundColor: C.goldSoft,
+  },
+  sideNoteTitle: { fontSize: 14, fontWeight: 700, color: '#6B4700' },
+  sideNoteText: { margin: '4px 0 0', fontSize: 14, lineHeight: 1.5, color: '#7A5A12' },
+
+  main: { display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0 },
+
+  statGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+    gap: 12,
+  },
+  statCard: {
+    padding: '15px 16px 14px',
+    backgroundColor: C.card,
+    border: `1px solid ${C.border}`,
+    borderRadius: 12,
+    boxShadow: shadow.card,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 10,
+  },
+  statTop: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  statLabel: {
+    fontSize: 14,
+    fontWeight: 700,
+    color: C.muted,
+  },
+  statIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    display: 'grid',
+    placeItems: 'center',
+    flexShrink: 0,
+  },
+  statValue: {
+    fontSize: 27,
+    lineHeight: 1,
+    fontWeight: 700,
+    letterSpacing: '-0.02em',
+    color: C.text,
+    fontVariantNumeric: 'tabular-nums',
+  },
+  statHint: { fontSize: 14, lineHeight: 1.4, color: C.muted },
+
+  card: {
+    padding: 22,
+    backgroundColor: C.card,
+    border: `1px solid ${C.border}`,
+    borderRadius: 14,
+    boxShadow: shadow.card,
+  },
+  cardHeader: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 16,
+    flexWrap: 'wrap',
+    marginBottom: 18,
+  },
+  cardTitle: { margin: 0, fontSize: 18, lineHeight: 1.3, fontWeight: 700, letterSpacing: '-0.01em', color: C.text },
+  cardSubtitle: { margin: '5px 0 0', fontSize: 14, lineHeight: 1.55, color: C.textSoft },
+  chipRow: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+
+  segmented: {
+    display: 'inline-flex',
+    flexWrap: 'wrap',
+    gap: 3,
+    padding: 3,
+    marginBottom: 14,
+    backgroundColor: C.surface,
+    border: `1px solid ${C.border}`,
+    borderRadius: 9,
+  },
+  segment: {
+    minHeight: 42,
+    padding: '7px 13px',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'transparent',
+    borderRadius: 7,
+    backgroundColor: 'transparent',
+    color: C.textSoft,
+    fontSize: 14,
+    fontWeight: 600,
+    cursor: 'pointer',
+  },
+  segmentActive: {
+    backgroundColor: C.card,
+    borderColor: C.border,
+    color: C.navy,
+    boxShadow: '0 1px 3px rgba(16, 24, 40, 0.08)',
+  },
+
+  searchForm: { display: 'flex', flexDirection: 'column', gap: 8 },
+  searchRow: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'stretch' },
+  searchField: { position: 'relative', flex: '1 1 280px', minWidth: 0, display: 'flex', alignItems: 'center' },
+  searchIcon: { position: 'absolute', left: 14, display: 'flex', color: C.muted, pointerEvents: 'none' },
+  searchInput: {
+    width: '100%',
+    height: 48,
+    padding: '0 14px 0 42px',
+    border: `1.5px solid ${C.borderStrong}`,
+    borderRadius: 9,
+    backgroundColor: C.card,
+    color: C.text,
+    fontSize: 14,
+    outline: 'none',
+    transition: 'border-color .16s ease, box-shadow .16s ease',
+  },
+  searchButton: {},
+  searchHelper: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 18,
+    fontSize: 14,
+    fontWeight: 500,
+  },
+
+  resultList: {
+    marginTop: 16,
+    border: `1px solid ${C.border}`,
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
+  resultListHeader: {
+    padding: '9px 14px',
+    backgroundColor: C.surface,
+    borderBottom: `1px solid ${C.border}`,
+    fontSize: 14,
+    fontWeight: 700,
+    color: C.muted,
+  },
+  resultListItem: {
+    width: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    padding: '12px 14px',
+    border: 'none',
+    borderBottom: `1px solid ${C.border}`,
+    backgroundColor: C.card,
+    textAlign: 'left',
+    cursor: 'pointer',
+    transition: 'background-color .16s ease',
+  },
+  resultListName: { display: 'block', fontSize: 14, fontWeight: 700, color: C.text },
+  resultListMeta: { display: 'block', overflowWrap: 'anywhere', marginTop: 2, fontSize: 14, color: C.muted },
+  monoInline: { fontFamily: C.mono, color: C.navy, fontWeight: 600 },
+
+  resultBody: { display: 'flex', gap: 22, flexWrap: 'wrap' },
+  photos: { display: 'flex', gap: 12, flexWrap: 'wrap', alignContent: 'flex-start' },
+  figure: { margin: 0, width: 148, flexShrink: 0 },
+  photo: {
+    display: 'block',
+    width: 148,
+    height: 148,
+    objectFit: 'cover',
+    borderRadius: 10,
+    border: `1px solid ${C.border}`,
+    backgroundColor: C.surface,
+  },
+  photoPlaceholder: {
+    width: 148,
+    height: 148,
+    display: 'grid',
+    placeItems: 'center',
+    borderRadius: 10,
+    border: `1px dashed ${C.borderStrong}`,
+    backgroundColor: C.surface,
+    color: C.muted,
+  },
+  figCaption: { marginTop: 6, fontSize: 14, fontWeight: 600, color: C.muted, textAlign: 'center' },
+  detailsWrap: { flex: '1 1 340px', minWidth: 0 },
+  detailGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+    gap: '13px 20px',
+    margin: 0,
+  },
+  detailLabel: {
+    margin: 0,
+    marginBottom: 3,
+    fontSize: 14,
+    fontWeight: 700,
+    color: C.muted,
+  },
+  detailValue: {
+    margin: 0,
+    fontSize: 14,
+    lineHeight: 1.5,
+    fontWeight: 500,
+    color: C.text,
+    overflowWrap: 'anywhere',
+  },
+  mono: { fontFamily: C.mono, color: C.navy, fontWeight: 600, letterSpacing: '0.02em' },
+  alertReason: { marginTop: 5, fontSize: 14, fontWeight: 600 },
+
+  actionBar: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 14,
+    flexWrap: 'wrap',
+    marginTop: 20,
+    paddingTop: 16,
+    borderTop: `1px solid ${C.border}`,
+  },
+  actionHint: { margin: 0, flex: '1 1 280px', fontSize: 14, lineHeight: 1.55, color: C.muted },
+  actions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  actionButton: { fontSize: 14 },
+
+  formGrid: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 15 },
+  field: { display: 'flex', flexDirection: 'column', gap: 5 },
+  fieldLabel: { fontSize: 14, fontWeight: 600, color: C.text },
+  input: {
+    width: '100%',
+    height: 48,
+    padding: '0 12px',
+    border: `1.5px solid ${C.borderStrong}`,
+    borderRadius: 8,
+    backgroundColor: C.card,
+    color: C.text,
+    fontSize: 14,
+    outline: 'none',
+    transition: 'border-color .16s ease, box-shadow .16s ease',
+  },
+  textarea: {
+    width: '100%',
+    minHeight: 92,
+    padding: '10px 12px',
+    border: `1.5px solid ${C.borderStrong}`,
+    borderRadius: 8,
+    backgroundColor: C.card,
+    color: C.text,
+    fontSize: 14,
+    lineHeight: 1.55,
+    outline: 'none',
+    resize: 'vertical',
+  },
+  fieldError: { display: 'block', margin: '5px 0 0', fontSize: 14, fontWeight: 500, color: C.red },
+  fieldHint: { display: 'block', margin: '5px 0 0', fontSize: 14, color: C.muted },
+  formFooter: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 16,
+    flexWrap: 'wrap',
+    marginTop: 20,
+    paddingTop: 16,
+    borderTop: `1px solid ${C.border}`,
+  },
+  formHint: { margin: 0, flex: '1 1 300px', fontSize: 14, lineHeight: 1.55, color: C.muted },
+
+  ownerCard: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 14,
+    flexWrap: 'wrap',
+    marginBottom: 16,
+    padding: 14,
+    border: `1px solid ${C.border}`,
+    borderRadius: 12,
+    backgroundColor: C.surface,
+  },
+  ownerPhoto: {
+    width: 84,
+    height: 84,
+    flexShrink: 0,
+    objectFit: 'cover',
+    borderRadius: 10,
+    border: `1px solid ${C.border}`,
+    backgroundColor: C.card,
+  },
+  ownerName: { fontSize: 17, fontWeight: 700, lineHeight: 1.3, color: C.text, overflowWrap: 'anywhere' },
+  ownerMeta: { marginTop: 2, fontSize: 14, color: C.textSoft },
+
+  issuedPanel: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 14,
+    flexWrap: 'wrap',
+    marginBottom: 20,
+    padding: 16,
+    border: `1px solid ${C.greenBorder}`,
+    borderRadius: 10,
+    backgroundColor: C.greenSoft,
+  },
+  issuedIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: '50%',
+    display: 'grid',
+    placeItems: 'center',
+    backgroundColor: C.green,
+    color: '#fff',
+    flexShrink: 0,
+  },
+  issuedTitle: { fontSize: 14, fontWeight: 700, color: '#0B5B38' },
+  issuedCopy: { margin: '3px 0 0', fontSize: 14, lineHeight: 1.5, color: '#276749' },
+  issuedCodeLabel: {
+    marginBottom: 4,
+    fontSize: 14,
+    fontWeight: 700,
+    color: '#276749',
+  },
+  issuedCode: {
+    padding: '7px 12px',
+    border: `1px solid ${C.border}`,
+    borderRadius: 8,
+    backgroundColor: C.card,
+    color: C.navy,
+    fontFamily: C.mono,
+    fontSize: 19,
+    fontWeight: 600,
+    lineHeight: 1.3,
+    whiteSpace: 'nowrap',
+  },
+
+  scannerFallback: {
+    marginTop: 14,
+    padding: 16,
+    border: `1px solid ${C.border}`,
+    borderRadius: 10,
+    backgroundColor: C.surface,
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  scannerPanel: {
+    marginTop: 14,
+    border: `1px solid ${C.border}`,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: '#0B1220',
+  },
+  scannerViewport: {
+    position: 'relative',
+    width: '100%',
+    aspectRatio: '16 / 9',
+    maxHeight: 360,
+    backgroundColor: '#0B1220',
+    overflow: 'hidden',
+  },
+  video: { display: 'block', width: '100%', height: '100%', objectFit: 'cover' },
+  scannerFrame: {
+    position: 'absolute',
+    top: '18%',
+    bottom: '18%',
+    left: '31%',
+    right: '31%',
+    border: '2px solid rgba(255,255,255,0.8)',
+    borderRadius: 12,
+    boxShadow: '0 0 0 9999px rgba(5, 10, 20, 0.32)',
+    pointerEvents: 'none',
+  },
+  scannerHint: {
+    position: 'absolute',
+    left: 12,
+    bottom: 12,
+    display: 'flex',
+    alignItems: 'center',
+    gap: 7,
+    padding: '6px 10px',
+    borderRadius: 7,
+    backgroundColor: 'rgba(9, 16, 31, 0.78)',
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: 500,
+  },
+  scannerDot: { width: 6, height: 6, borderRadius: '50%', backgroundColor: C.gold },
+  scannerFooter: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    flexWrap: 'wrap',
+    padding: '9px 13px',
+    backgroundColor: C.card,
+    borderTop: `1px solid ${C.border}`,
+  },
+
+  filterBar: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 },
+  filterButton: {
+    height: 40,
+    padding: '0 14px',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderRadius: 8,
+    fontSize: 14,
+    fontWeight: 600,
+    cursor: 'pointer',
+  },
+
+  tableWrap: {
+    overflowX: 'auto',
+    border: `1px solid ${C.border}`,
+    borderRadius: 10,
+  },
+  table: { width: '100%', borderCollapse: 'collapse', minWidth: 720 },
+  th: {
+    padding: '10px 14px',
+    textAlign: 'left',
+    backgroundColor: '#F7F9FC',
+    borderBottom: `1px solid ${C.border}`,
+    color: C.muted,
+    fontSize: 14,
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
+  },
+  thButton: {
+    all: 'unset',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 5,
+    color: 'inherit',
+    fontSize: 'inherit',
+    fontWeight: 'inherit',
+    letterSpacing: 'inherit',
+    textTransform: 'inherit',
+    cursor: 'pointer',
+  },
+  td: {
+    padding: '11px 14px',
+    borderBottom: `1px solid ${C.border}`,
+    color: C.textSoft,
+    fontSize: 14,
+    verticalAlign: 'middle',
+  },
+  rowAlt: { backgroundColor: '#FBFCFE' },
+  eventCell: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  guestTag: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 4,
+    padding: '3px 7px',
+    borderRadius: 5,
+    border: `1px solid #C3D3F5`,
+    backgroundColor: C.navySoft,
+    color: C.navy,
+    fontSize: 14,
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
+  },
+  timeCell: { display: 'flex', flexDirection: 'column', gap: 1 },
+  timeDate: { fontSize: 14, fontWeight: 600, color: C.muted },
+  timeValue: { fontSize: 14, fontWeight: 600, color: C.text, fontVariantNumeric: 'tabular-nums' },
+  emptyCell: { padding: '40px 16px', textAlign: 'center' },
+  emptyIcon: {
+    width: 44,
+    height: 44,
+    margin: '0 auto 10px',
+    borderRadius: '50%',
+    display: 'grid',
+    placeItems: 'center',
+    backgroundColor: C.surface,
+    border: `1px solid ${C.border}`,
+    color: C.muted,
+  },
+  emptyTitle: { fontSize: 14, fontWeight: 700, color: C.text },
+  emptyText: { margin: '4px auto 0', maxWidth: 360, fontSize: 14, lineHeight: 1.55, color: C.muted },
+
+  pagination: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    flexWrap: 'wrap',
+    marginTop: 14,
+  },
+  pageInfo: { fontSize: 14, color: C.muted },
+  pageActions: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+  pageStatus: { fontSize: 14, fontWeight: 600, color: C.textSoft, padding: '0 3px' },
+
+  modalOverlay: {
+    position: 'fixed',
+    inset: 0,
+    zIndex: 600,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+    backgroundColor: 'rgba(9, 16, 31, 0.55)',
+    backdropFilter: 'blur(2px)',
+  },
+  modalBox: {
+    width: '100%',
+    maxWidth: 440,
+    padding: 22,
+    borderRadius: 14,
+    backgroundColor: C.card,
+    border: `1px solid ${C.border}`,
+    boxShadow: '0 24px 60px rgba(9, 16, 31, 0.3)',
+    animation: 'guard-fade .2s ease',
+  },
+  modalHeader: { display: 'flex', alignItems: 'flex-start', gap: 11, marginBottom: 12 },
+  modalIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 9,
+    display: 'grid',
+    placeItems: 'center',
+    backgroundColor: C.redSoft,
+    border: `1px solid ${C.redBorder}`,
+    color: C.red,
+    flexShrink: 0,
+  },
+  modalTitle: { margin: 0, fontSize: 16, fontWeight: 700, color: C.text },
+  modalSubtitle: { margin: '3px 0 0', fontSize: 14, color: C.textSoft },
+  modalDescription: { margin: '0 0 14px', fontSize: 14, lineHeight: 1.55, color: C.muted },
+  modalActions: {
+    display: 'flex',
+    justifyContent: 'flex-end',
+    gap: 8,
+    flexWrap: 'wrap',
+    marginTop: 16,
+  },
 }
+

@@ -1,6 +1,8 @@
 import QRCode from 'qrcode'
 import pool from '../lib/db.js'
 import crypto from 'crypto'
+import { emitNotificationDelivered } from '../lib/websocket.js'
+import { findStudentById } from '../lib/students.js'
 
 // Generate 8-digit code
 const generate8DigitCode = () => {
@@ -11,35 +13,30 @@ const isUniqueViolation = (err) =>
   err && (err.code === '23505' || /duplicate key value violates unique constraint/i.test(err.message || ''))
 
 const clean = (value) => String(value ?? '').trim()
-const usernameFromStudentId = (studentId) => studentId.replace(/[^a-z0-9]/gi, '').toLowerCase()
 
-async function resolveLaptopOwner({ studentId, registrantName, allowCreate }) {
+/**
+ * Returns the User account that owns a student's laptops.
+ *
+ * Name and ID always come from the student registry, never from the request.
+ * With `createAccount`, a registered student who has not activated yet gets a
+ * placeholder account, which activation later completes with their own email
+ * and password.
+ */
+async function resolveLaptopOwner(student, { createAccount }) {
   const existingUser = await pool.query(
     `SELECT "id", "name", "studentId" FROM "User" WHERE "studentId" = $1`,
-    [studentId]
+    [student.id]
   )
   if (existingUser.rows[0]) return existingUser.rows[0]
 
-  if (!allowCreate) return null
-
-  const name = registrantName || studentId
-  const username = usernameFromStudentId(studentId)
-
-  await pool.query(
-    `INSERT INTO "Student" ("id", "username", "name", "email", "department", "isActivated")
-     VALUES ($1, $2, $3, NULL, $4, false)
-     ON CONFLICT ("id") DO UPDATE
-       SET "name" = COALESCE(NULLIF("Student"."name", ''), EXCLUDED."name")`,
-    [studentId, username, name, 'Unassigned']
-  )
+  if (!createAccount) return null
 
   const ownerId = crypto.randomUUID()
-  const syntheticEmail = `guard-${ownerId}@aastu.local`
   const result = await pool.query(
     `INSERT INTO "User" ("id", "name", "email", "password", "role", "studentId", "isVerified")
      VALUES ($1, $2, $3, $4, 'STUDENT'::"Role", $5, false)
      RETURNING "id", "name", "studentId"`,
-    [ownerId, name, syntheticEmail, crypto.randomUUID(), studentId]
+    [ownerId, student.name, `guard-${ownerId}@aastu.local`, crypto.randomUUID(), student.id]
   )
 
   return result.rows[0]
@@ -138,7 +135,14 @@ export const getMyLaptops = async (req, res) => {
        ORDER BY l."registeredAt" DESC`,
       [req.user.id]
     )
-    res.json(result.rows.map(laptopJson))
+    // The QR image lets students open their gate pass straight from the portal.
+    const laptops = await Promise.all(
+      result.rows.map(async (row) => ({
+        ...laptopJson(row),
+        qr_image: row.qrCode ? await QRCode.toDataURL(row.qrCode, { width: 480, margin: 2 }) : null,
+      }))
+    )
+    res.json(laptops)
   } catch (err) {
     console.error('GET MY LAPTOPS ERROR:', {
       message: err.message,
@@ -342,23 +346,21 @@ export const adminRegisterLaptop = async (req, res) => {
   const serialNumber = clean(req.body.serialNumber)
   const brand = clean(req.body.brand)
   const model = clean(req.body.model)
-  const registrantName = clean(req.body.name)
+  const isGuard = req.user?.role === 'GUARD'
   const registrantPhone = clean(req.body.phone)
   const photoUrl = req.file ? `/uploads/laptops/${req.file.filename}` : null
 
   if (!studentId || !serialNumber || !brand || !model) {
     return res.status(400).json({ message: 'studentId, serialNumber, brand, and model are required' })
   }
-  if (req.user?.role === 'GUARD' && (!registrantName || !registrantPhone)) {
-    return res.status(400).json({ message: 'name and phone are required' })
-  }
 
   try {
-    const owner = await resolveLaptopOwner({
-      studentId,
-      registrantName,
-      allowCreate: req.user?.role === 'GUARD',
-    })
+    const student = await findStudentById(studentId)
+    if (!student) {
+      return res.status(404).json({ message: 'No student found with this ID. Check the ID card and try again.' })
+    }
+
+    const owner = await resolveLaptopOwner(student, { createAccount: isGuard })
     if (!owner) {
       return res.status(404).json({ message: 'No user account found for this student. The student must activate their account first.' })
     }
@@ -374,7 +376,7 @@ export const adminRegisterLaptop = async (req, res) => {
          "registrantName", "registrantPhone", "verificationStatus"
        )
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'PENDING') RETURNING *`,
-      [id, serialNumber, brand, model, qrData, ownerId, photoUrl, registrantName || null, registrantPhone || null]
+      [id, serialNumber, brand, model, qrData, ownerId, photoUrl, isGuard ? student.name : null, registrantPhone || null]
     )
     const row = result.rows[0]
     res.status(201).json({
@@ -502,9 +504,10 @@ export const reportLaptopSecurityStatus = async (req, res) => {
        VALUES ($1, $2, 'REPORT', $3, $4, $5, $6, $7)`,
       [crypto.randomUUID(), id, current.rows[0].securityStatus || 'ACTIVE', status, reason, userId, req.user.role]
     )
-    await client.query(
+    const notif = await client.query(
       `INSERT INTO "Notification" ("id", "type", "title", "body", "laptopId")
-       VALUES ($1, $2, $3, $4, $5)`,
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, type, title, body, "isRead", "createdAt", "laptopId"`,
       [
         crypto.randomUUID(),
         `LAPTOP_${status}`,
@@ -514,6 +517,7 @@ export const reportLaptopSecurityStatus = async (req, res) => {
       ]
     )
     await client.query('COMMIT')
+    emitNotificationDelivered({ roles: ['ADMIN', 'GUARD'], notification: notif.rows[0] })
     res.json({ message: `Laptop marked as ${status}`, laptop: laptopJson(updated.rows[0]) })
   } catch (err) {
     await client.query('ROLLBACK')
@@ -571,9 +575,10 @@ export const notifyLaptopFound = async (req, res) => {
        VALUES ($1, $2, 'FOUND', $3, 'ACTIVE', $4, $5, $6)`,
       [crypto.randomUUID(), id, laptop.securityStatus, note, userId, req.user.role]
     )
-    await client.query(
+    const notif = await client.query(
       `INSERT INTO "Notification" ("id", "type", "title", "body", "laptopId")
-       VALUES ($1, 'LAPTOP_FOUND', $2, $3, $4)`,
+       VALUES ($1, 'LAPTOP_FOUND', $2, $3, $4)
+       RETURNING id, type, title, body, "isRead", "createdAt", "laptopId"`,
       [
         crypto.randomUUID(),
         'Student Marked Laptop Found',
@@ -583,6 +588,7 @@ export const notifyLaptopFound = async (req, res) => {
     )
 
     await client.query('COMMIT')
+    emitNotificationDelivered({ roles: ['ADMIN', 'GUARD'], notification: notif.rows[0] })
     res.json({
       message: 'Laptop marked as active. Admins have been notified that it was found.',
       laptop: laptopJson(updated.rows[0]),
@@ -744,6 +750,65 @@ export const transferLaptop = async (req, res) => {
     res.status(500).json({ message: 'Server error', error: err.message })
   } finally {
     client.release()
+  }
+}
+
+// ─── Student: own gate activity ───────────────────────────────────────────────
+export const getMyGateActivity = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT gl.id,
+              gl."scanType" AS scan_type,
+              gl.action,
+              gl."scannedAt" AS scanned_at,
+              l.id AS laptop_id,
+              l.brand,
+              l.model,
+              l."serialNumber" AS serial_number,
+              guard."name" AS scanned_by_name
+       FROM "GateLog" gl
+       JOIN "Laptop" l ON gl."laptopId" = l.id
+       LEFT JOIN "User" guard ON gl."scannedById" = guard."id"
+       WHERE l."ownerId" = $1
+       ORDER BY gl."scannedAt" DESC
+       LIMIT 50`,
+      [req.user.id]
+    )
+    res.json(result.rows)
+  } catch (err) {
+    console.error('GET MY GATE ACTIVITY ERROR:', err)
+    res.status(500).json({ message: 'Server error', error: err.message })
+  }
+}
+
+// ─── Student: own laptop notifications ────────────────────────────────────────
+export const getMyNotifications = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT n.id, n.type, n.title, n.body, n."isRead", n."createdAt" AS "createdAt",
+              n."laptopId", l.brand, l.model, l."serialNumber" AS serial_number
+       FROM "Notification" n
+       JOIN "Laptop" l ON n."laptopId" = l.id
+       WHERE l."ownerId" = $1
+       ORDER BY n."createdAt" DESC
+       LIMIT 50`,
+      [req.user.id]
+    )
+    res.json(result.rows.map((row) => ({
+      id: row.id,
+      type: row.type,
+      title: row.title,
+      body: row.body,
+      isRead: row.isRead,
+      createdAt: row.createdAt,
+      laptopId: row.laptopId,
+      brand: row.brand,
+      model: row.model,
+      serial_number: row.serial_number,
+    })))
+  } catch (err) {
+    console.error('GET MY NOTIFICATIONS ERROR:', err)
+    res.status(500).json({ message: 'Server error', error: err.message })
   }
 }
 
