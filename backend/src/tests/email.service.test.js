@@ -74,6 +74,6 @@ describe('email delivery provider', () => {
     const { sendOtpEmail } = await loadEmailService()
 
     await expect(sendOtpEmail('student@example.com', '123456'))
-      .rejects.toThrow('Resend email delivery failed: Sender is not verified')
+      .rejects.toThrow('Resend rejected the email: Sender is not verified')
   })
 })
