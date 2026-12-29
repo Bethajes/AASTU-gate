@@ -1,14 +1,12 @@
 import axios from 'axios'
+import { DEPLOYED_API_URL } from './backendUrl'
 
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]'])
 const isLocalHost = LOCAL_HOSTNAMES.has(window.location.hostname)
 
-const DEPLOYED_API_URL =
-  import.meta.env.VITE_API_URL || 'https://aastu-gate-backend-i3nw.onrender.com/api'
-
 const API = axios.create({
   // In local development, requests go through the Vite proxy (vite.config.js)
-  // to the local backend. Deployed builds use Render (or VITE_API_URL).
+  // to the local backend. Deployed builds use Render (see backendUrl.js).
   baseURL: isLocalHost ? '/api' : DEPLOYED_API_URL,
   headers: {
     'Content-Type': 'application/json'
