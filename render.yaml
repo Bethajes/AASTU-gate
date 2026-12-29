@@ -54,5 +54,7 @@ services:
         value: "587"
       - key: SMTP_USER
         sync: false
-      - key: SMTP_PASS
+      - key: EMAIL_FROM
         sync: false
+      # For SMTP fallback, set SMTP_USER and SMTP_PASS in the Render dashboard
+      # and remove RESEND_API_KEY. SMTP_HOST and SMTP_PORT default to Gmail/587.

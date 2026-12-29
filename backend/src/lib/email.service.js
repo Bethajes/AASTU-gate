@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer'
+import { Resend } from 'resend'
 
 /**
  * Email delivery for the AASTU Laptop Gate Pass system.
@@ -36,6 +37,20 @@ function getFromAddress() {
     return 'AASTU ICT Security <no-reply@aastu.edu.et>'
   }
   return `"AASTU ICT Security" <${process.env.SMTP_USER}>`
+}
+
+function getEmailProvider() {
+  if (process.env.RESEND_API_KEY) {
+    return 'resend'
+  }
+
+  if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+    return 'smtp'
+  }
+
+  throw new Error(
+    'Configure RESEND_API_KEY and EMAIL_FROM, or configure SMTP_USER and SMTP_PASS for email delivery'
+  )
 }
 
 function getSmtpConfig() {
