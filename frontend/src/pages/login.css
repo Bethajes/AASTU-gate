@@ -13,7 +13,7 @@
   --gold-soft: #ffd75e;
   --page-bg: #f3f6fc;
   --text: #17243a;
-  --muted: #68758a;
+  --muted: #55637a;
   --line: #dde4f0;
   --danger: #b4232b;
   --danger-bg: #fdf2f2;
@@ -27,107 +27,7 @@
   flex-direction: column;
   background: var(--page-bg);
   color: var(--text);
-  overflow-x: hidden;
-}
-
-/* ── Header ───────────────────────────────────────────────────────────── */
-
-.login-header {
-  display: flex;
-  align-items: center;
-  gap: clamp(10px, 2vw, 20px);
-  padding: 10px clamp(14px, 3.5vw, 40px);
-  background: linear-gradient(100deg, var(--navy) 0%, var(--royal) 100%);
-  border-bottom: 3px solid var(--gold);
-  position: sticky;
-  top: 0;
-  z-index: 20;
-}
-
-.login-header__brand {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  min-width: 0;
-}
-
-.login-header__logo {
-  max-height: 38px;
-  width: auto;
-  /* The official lockup ships on an opaque white ground, so present it as a
-     deliberate badge rather than a stray white rectangle on the navy bar. */
-  background: #fff;
-  padding: 4px 10px;
-  border-radius: 7px;
-  box-shadow: 0 1px 3px rgba(2, 8, 28, 0.28);
-}
-
-.login-header__titles {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.login-header__title {
-  color: #fff;
-  font-size: clamp(0.82rem, 1.15vw, 1rem);
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.login-header__sub {
-  color: var(--gold);
-  font-size: clamp(0.6rem, 0.85vw, 0.69rem);
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  line-height: 1.2;
-}
-
-.login-lang {
-  flex: 0 0 auto;
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.login-lang__btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.78);
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  padding: 5px 9px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: background-color 0.18s ease, color 0.18s ease;
-}
-
-.login-lang__btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: #fff;
-}
-
-.login-lang__btn[aria-pressed='true'] {
-  background: var(--gold);
-  color: var(--navy);
-}
-
-.login-lang__btn:focus-visible,
-.login-header__brand:focus-visible {
-  outline: 2px solid var(--gold-soft);
-  outline-offset: 2px;
+  overflow-x: clip;
 }
 
 /* ── Split layout ─────────────────────────────────────────────────────── */
@@ -185,6 +85,48 @@
   font-size: clamp(0.83rem, 1.05vw, 0.94rem);
   line-height: 1.65;
   color: rgba(255, 255, 255, 0.72);
+}
+
+/* What the system does */
+.login-highlights {
+  display: grid;
+  gap: 14px;
+  list-style: none;
+}
+
+.login-highlight {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.login-highlight__icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--gold-soft);
+}
+
+.login-highlight__title,
+.login-highlight__desc {
+  display: block;
+}
+
+.login-highlight__title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.login-highlight__desc {
+  margin-top: 2px;
+  color: rgba(255, 255, 255, 0.74);
+  font-size: 0.84rem;
+  line-height: 1.5;
 }
 
 /* Hero photo */
@@ -304,7 +246,7 @@
 .login-step__desc {
   display: block;
   margin-top: 2px;
-  color: rgba(255, 255, 255, 0.64);
+  color: rgba(255, 255, 255, 0.76);
   font-size: 0.76rem;
   line-height: 1.5;
 }
@@ -432,6 +374,7 @@
 .login-field__input {
   width: 100%;
   min-width: 0;
+  min-height: 50px;
   padding: 11px 13px 11px 38px;
   font-size: 0.9rem;
   color: var(--text);
@@ -476,11 +419,11 @@
 
 .login-field__toggle {
   position: absolute;
-  right: 5px;
+  right: 2px;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -546,6 +489,7 @@
   align-items: center;
   justify-content: center;
   gap: 9px;
+  min-height: 50px;
   padding: 12px 18px;
   font-size: 0.92rem;
   font-weight: 700;
@@ -621,6 +565,24 @@
   flex: 1;
   height: 1px;
   background: var(--line);
+}
+
+.login-support {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  margin-top: 18px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: var(--page-bg);
+  color: #42506a;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.login-support svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
 }
 
 .login-footnote {
@@ -775,34 +737,6 @@
 
 /* Small phones: tighten everything, keep the hero image short */
 @media (max-width: 420px) {
-  .login-header {
-    padding: 8px 12px;
-    gap: 9px;
-  }
-
-  .login-header__logo {
-    max-height: 24px;
-    padding: 3px 6px;
-    border-radius: 5px;
-  }
-
-  .login-header__title {
-    font-size: 0.69rem;
-    white-space: normal;
-    line-height: 1.22;
-  }
-
-  .login-header__sub {
-    font-size: 0.5rem;
-    letter-spacing: 0.08em;
-    white-space: nowrap;
-  }
-
-  .login-lang__btn {
-    padding: 4px 6px;
-    font-size: 0.64rem;
-  }
-
   .login-panel {
     padding: 18px 14px 8px;
   }

@@ -1,6 +1,5 @@
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
-import fs from 'fs'
 import pool from '../lib/db.js'
 import crypto from 'crypto'
 import { isAllowedEmail, isTestEmail, generateOTP, generateOTPExpiry, generateOtpToken, verifyOtpToken } from '../lib/authUtils.js'
@@ -139,7 +138,6 @@ export const register = async (req, res) => {
 }
 
 export const login = async (req, res) => {
-  console.log('LOGIN body:', JSON.stringify(req.body), '| content-type:', req.headers?.['content-type'])
   const { email, password, username } = req.body
   const identifier = String(username !== undefined ? username : (email || '')).trim()
   try {
@@ -246,6 +244,29 @@ export const login = async (req, res) => {
   }
 }
 
+/**
+ * GET /api/auth/me
+ * Current details of the signed-in user. The student record is managed by the
+ * administration and can change after sign-in (for example the photo).
+ */
+export const getMe = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT u."id", COALESCE(s."name", u."name") AS name, u."role", u."email",
+              u."studentId", s."photo", s."department"
+       FROM "User" u
+       LEFT JOIN "Student" s ON u."studentId" = s."id"
+       WHERE u."id" = $1`,
+      [req.user.id]
+    )
+    if (!result.rows[0]) return res.status(404).json({ message: 'User not found' })
+    res.json({ user: result.rows[0] })
+  } catch (err) {
+    console.error('GET ME ERROR:', err)
+    res.status(500).json({ message: 'Server error', error: err.message })
+  }
+}
+
 export const activateStudent = async (req, res) => {
   const student_id = req.body.student_id ? String(req.body.student_id).trim() : ''
   try {
@@ -297,7 +318,7 @@ export const setPassword = async (req, res) => {
     }
 
     const result = await pool.query(
-      `SELECT "id", "name", "isActivated", "photo" FROM "Student" WHERE "id" = $1`,
+      `SELECT "id", "name", "isActivated" FROM "Student" WHERE "id" = $1`,
       [student_id]
     )
     const student = result.rows[0]
@@ -307,9 +328,6 @@ export const setPassword = async (req, res) => {
     }
     if (student.isActivated) {
       return res.status(409).json({ message: 'Account already activated' })
-    }
-    if (!student.photo) {
-      return res.status(400).json({ message: 'Please upload your profile photo before activating your account' })
     }
 
     const hashed = await bcrypt.hash(password, 10)
@@ -530,58 +548,6 @@ export const verifyOtp = async (req, res) => {
     })
   } catch (err) {
     console.error('VERIFY OTP ERROR:', err)
-    res.status(500).json({ message: 'Server error', error: err.message })
-  }
-}
-
-export const uploadActivationPhoto = async (req, res) => {
-  const student_id = req.body.student_id ? String(req.body.student_id).trim() : ''
-  const otpToken = req.body.otpToken
-
-  const cleanup = () => {
-    if (req.file?.path) {
-      fs.promises.unlink(req.file.path).catch(() => {})
-    }
-  }
-
-  try {
-    if (!student_id || String(otpToken || '').trim() === '') {
-      cleanup()
-      return res.status(400).json({ message: 'student_id and otpToken are required' })
-    }
-
-    const tokenPayload = verifyOtpToken(otpToken)
-    if (!tokenPayload || String(tokenPayload.studentId).trim() !== student_id) {
-      cleanup()
-      return res.status(401).json({ message: 'Session expired, please verify your email again' })
-    }
-
-    if (!req.file) {
-      return res.status(400).json({ message: 'A profile photo is required' })
-    }
-
-    const result = await pool.query(
-      `SELECT "id", "isActivated" FROM "Student" WHERE "id" = $1`,
-      [student_id]
-    )
-    const student = result.rows[0]
-
-    if (!student) {
-      cleanup()
-      return res.status(404).json({ message: 'Student not found' })
-    }
-    if (student.isActivated) {
-      cleanup()
-      return res.status(409).json({ message: 'Account already activated' })
-    }
-
-    const photo = `/uploads/photos/${req.file.filename}`
-    await pool.query(`UPDATE "Student" SET "photo" = $1 WHERE "id" = $2`, [photo, student_id])
-
-    return res.status(201).json({ message: 'Photo uploaded successfully', photo })
-  } catch (err) {
-    cleanup()
-    console.error('UPLOAD ACTIVATION PHOTO ERROR:', err)
     res.status(500).json({ message: 'Server error', error: err.message })
   }
 }

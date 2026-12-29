@@ -1,62 +1,64 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import {
-  Activity,
-  AlertTriangle,
-  ArrowRight,
-  Bell,
-  CheckCircle2,
-  Clock,
-  Laptop,
-  MapPin,
-  Plus,
-  ShieldCheck,
-} from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useOutletContext } from 'react-router-dom'
+import { AlertTriangle, ChevronRight, Plus, QrCode } from 'lucide-react'
 import API from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
 import { useSocket } from '../../context/SocketContext'
-import { buildPhotoUrl } from '../../utils/photoUrl'
-import { formatDateTime, formatRelativeTime } from '../../utils/time'
-import WelcomeCard from '../../components/student/WelcomeCard'
-import StatCard from '../../components/student/StatCard'
+import ActivityList from '../../components/student/ActivityList'
+import Alert from '../../components/student/Alert'
+import GatePassModal from '../../components/student/GatePassModal'
+import LaptopPhoto from '../../components/student/LaptopPhoto'
 import NotificationItem from '../../components/student/NotificationItem'
+import StatusBadge from '../../components/student/StatusBadge'
+import { laptopStatus, needsAttention } from '../../utils/laptopStatus'
+import { loadPreferences } from '../../utils/studentPreferences'
 
-const mapNotification = (notification) => ({
-  id: notification.id,
-  type: notification.type,
-  title: notification.title,
-  message: notification.body || notification.message || '',
-  time: formatRelativeTime(notification.createdAt),
-  unread: !notification.isRead,
-})
+// Passes that work at the gate come first.
+const PASS_ORDER = { ok: 0, wait: 1, bad: 2 }
+const byReadiness = (a, b) => PASS_ORDER[laptopStatus(a).tone] - PASS_ORDER[laptopStatus(b).tone]
+
+function Section({ title, to, linkLabel, children }) {
+  return (
+    <section>
+      <div className="flex items-center justify-between gap-3 mb-2">
+        <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+        {to && (
+          <Link to={to} className="inline-flex items-center min-h-[44px] pl-3 text-sm font-semibold text-aastu-blue hover:underline">
+            {linkLabel} <ChevronRight size={17} aria-hidden="true" />
+          </Link>
+        )}
+      </div>
+      {children}
+    </section>
+  )
+}
 
 export default function DashboardHome() {
   const { user } = useAuth()
   const { socket } = useSocket()
-  const navigate = useNavigate()
+  const { notifications } = useOutletContext()
+  const [preferences] = useState(() => loadPreferences(user?.id))
   const [laptops, setLaptops] = useState([])
-  const [notifications, setNotifications] = useState([])
   const [activity, setActivity] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [passLaptop, setPassLaptop] = useState(null)
 
-  const fetchData = useCallback(async () => {
-    try {
-      setError('')
-      const [laptopsRes, notificationsRes, activityRes] = await Promise.all([
+  const fetchData = useCallback(
+    () =>
+      Promise.all([
         API.get('/laptops/my'),
-        API.get('/laptops/my/notifications').catch(() => ({ data: [] })),
         API.get('/laptops/my/activity').catch(() => ({ data: [] })),
       ])
-      setLaptops(Array.isArray(laptopsRes.data) ? laptopsRes.data : [])
-      setNotifications(Array.isArray(notificationsRes.data) ? notificationsRes.data : [])
-      setActivity(Array.isArray(activityRes.data) ? activityRes.data : [])
-    } catch (err) {
-      setError(err.response?.data?.message || 'Unable to load your dashboard right now.')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+        .then(([laptopsRes, activityRes]) => {
+          setLaptops(Array.isArray(laptopsRes.data) ? [...laptopsRes.data].sort(byReadiness) : [])
+          setActivity(Array.isArray(activityRes.data) ? activityRes.data : [])
+          setError('')
+        })
+        .catch((err) => setError(err.response?.data?.message || 'Your laptops could not be loaded.'))
+        .finally(() => setLoading(false)),
+    []
+  )
 
   useEffect(() => {
     fetchData()
@@ -64,325 +66,121 @@ export default function DashboardHome() {
 
   useEffect(() => {
     if (!socket) return undefined
-    const handleUpdate = () => fetchData()
-    socket.on('notification:new', handleUpdate)
-    return () => socket.off('notification:new', handleUpdate)
+    socket.on('notification:new', fetchData)
+    return () => socket.off('notification:new', fetchData)
   }, [socket, fetchData])
-
-  const summary = useMemo(() => {
-    const verified = laptops.filter((laptop) => laptop.verification_status === 'VERIFIED').length
-    const onCampus = laptops.filter((laptop) => laptop.is_in_campus).length
-    const alerts = laptops.filter(
-      (laptop) =>
-        ['LOST', 'STOLEN'].includes(laptop.security_status) ||
-        laptop.verification_status === 'BLOCKED'
-    ).length
-    return { total: laptops.length, verified, onCampus, alerts }
-  }, [laptops])
-
-  const previewNotifications = useMemo(
-    () => notifications.slice(0, 4).map(mapNotification),
-    [notifications]
-  )
 
   if (loading) {
     return (
-      <div className="space-y-8 animate-pulse">
-        <div className="h-64 bg-gray-100 rounded-3xl"></div>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-          {[1, 2, 3, 4].map((item) => (
-            <div key={item} className="h-32 bg-gray-100 rounded-2xl"></div>
-          ))}
-        </div>
-        <div className="h-96 bg-gray-100 rounded-3xl"></div>
+      <div className="space-y-4 animate-pulse" aria-label="Loading">
+        <div className="h-16 bg-slate-200 rounded-xl w-2/3" />
+        <div className="h-28 bg-slate-200 rounded-2xl" />
+        <div className="h-28 bg-slate-200 rounded-2xl" />
+        <div className="h-48 bg-slate-200 rounded-2xl" />
       </div>
     )
   }
 
+  const alerts = laptops.filter(needsAttention)
+  const latest = notifications.items.slice(0, 3)
+
   return (
-    <div className="space-y-8 pb-12">
-      <WelcomeCard user={user} laptops={laptops} onNavigate={() => navigate('/student/laptops')} />
-
-      {error && (
-        <div className="bg-rose-50 border border-rose-200 text-rose-700 px-5 py-4 rounded-2xl flex items-center justify-between gap-4">
-          <span className="text-sm font-medium">{error}</span>
-          <button
-            type="button"
-            onClick={fetchData}
-            className="px-4 py-2 bg-white border border-rose-200 rounded-xl text-xs font-bold hover:bg-rose-100 transition-all"
-          >
-            Retry
-          </button>
-        </div>
-      )}
-
-      {summary.alerts > 0 && (
-        <div className="bg-rose-50 border border-rose-200 p-6 rounded-3xl flex flex-col sm:flex-row sm:items-center gap-4 text-rose-800 shadow-sm">
-          <div className="w-12 h-12 bg-rose-100 rounded-2xl flex items-center justify-center shrink-0">
-            <AlertTriangle className="text-rose-600" size={24} />
-          </div>
-          <div className="flex-1">
-            <h3 className="font-bold text-lg leading-tight">Security attention required</h3>
-            <p className="text-sm opacity-80 mt-1">
-              {summary.alerts} registered device{summary.alerts !== 1 ? 's are' : ' is'} marked lost,
-              stolen, or blocked. Review the device status and contact campus security if needed.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => navigate('/student/laptops')}
-            className="px-4 py-2 bg-rose-600 text-white rounded-xl font-bold text-xs hover:bg-rose-700 transition-all"
-          >
-            Review Devices
-          </button>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <button
-          type="button"
-          onClick={() => navigate('/student/laptops')}
-          className="text-left w-full"
-        >
-          <StatCard
-            title="Registered Laptops"
-            value={summary.total}
-            subtext="Devices"
-            icon={Laptop}
-            color="blue"
-          />
-        </button>
-        <button
-          type="button"
-          onClick={() => navigate('/student/security')}
-          className="text-left w-full"
-        >
-          <StatCard
-            title="Verified Devices"
-            value={summary.verified}
-            subtext="Gate approved"
-            icon={ShieldCheck}
-            color="green"
-          />
-        </button>
-        <button
-          type="button"
-          onClick={() => navigate('/student/security')}
-          className="text-left w-full"
-        >
-          <StatCard
-            title="On Campus"
-            value={summary.onCampus}
-            subtext="Currently inside"
-            icon={MapPin}
-            color="indigo"
-          />
-        </button>
-        <button
-          type="button"
-          onClick={() => navigate('/student/laptops')}
-          className="text-left w-full"
-        >
-          <StatCard
-            title="Security Alerts"
-            value={summary.alerts}
-            subtext="Needs attention"
-            icon={AlertTriangle}
-            color={summary.alerts > 0 ? 'red' : 'gold'}
-          />
-        </button>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl lg:text-3xl font-bold text-slate-900">
+          Hello, {user?.name?.split(' ')[0] || 'student'}
+        </h1>
+        <p className="text-slate-600">
+          {[user?.studentId, user?.department].filter(Boolean).join(', ')}
+        </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-2 space-y-8">
-          <section className="space-y-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold text-gray-800">My Laptops</h2>
-              <button
-                type="button"
-                onClick={() => navigate('/student/laptops')}
-                className="text-sm font-bold text-aastu-blue flex items-center gap-2 hover:gap-3 transition-all"
-              >
-                Manage All <ArrowRight size={16} />
-              </button>
-            </div>
+      {error && <Alert onRetry={fetchData}>{error}</Alert>}
 
-            <div className="grid grid-cols-1 gap-4">
-              {laptops.length > 0 ? (
-                laptops.slice(0, 2).map((laptop) => {
-                  const hasAlert = ['LOST', 'STOLEN'].includes(laptop.security_status)
-                  return (
-                    <div
-                      key={laptop.id}
-                      className="bg-white p-4 rounded-2xl border border-gray-100 flex items-center justify-between gap-4"
+      {preferences.securityAlerts && alerts.length > 0 && (
+        <Link
+          to="/student/laptops"
+          className="flex items-center gap-3 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900"
+        >
+          <AlertTriangle size={24} className="text-rose-700 shrink-0" aria-hidden="true" />
+          <span className="flex-1">
+            <span className="block font-bold">
+              {alerts.length === 1
+                ? `${alerts[0].brand} ${alerts[0].model} needs attention`
+                : `${alerts.length} laptops need attention`}
+            </span>
+            <span className="block text-sm">Lost, stolen or blocked laptops cannot use the gate normally.</span>
+          </span>
+          <ChevronRight size={20} className="shrink-0" aria-hidden="true" />
+        </Link>
+      )}
+
+      <div className="grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-6 lg:gap-8 items-start">
+        <div className="space-y-6">
+          <Section
+            title="Your gate passes"
+            to={laptops.length ? '/student/laptops' : null}
+            linkLabel="Manage"
+          >
+            {laptops.length > 0 ? (
+              <ul className="space-y-3">
+                {laptops.map((laptop) => (
+                  <li key={laptop.id} className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:flex sm:items-center sm:gap-4">
+                    <div className="flex items-center gap-3 flex-1 min-w-0">
+                      <LaptopPhoto laptop={laptop} />
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 break-words">{laptop.brand} {laptop.model}</p>
+                        <p className="text-sm text-slate-600 mb-1">{laptop.is_in_campus ? 'On campus' : 'Off campus'}</p>
+                        <StatusBadge laptop={laptop} />
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPassLaptop(laptop)}
+                      className="w-full sm:w-auto mt-3 sm:mt-0 min-h-[48px] px-5 inline-flex items-center justify-center gap-2 rounded-xl bg-aastu-blue text-white font-semibold hover:bg-blue-800 shrink-0"
                     >
-                      <div className="flex items-center gap-4 min-w-0">
-                        {laptop.photo_url ? (
-                          <img
-                            src={buildPhotoUrl(laptop.photo_url)}
-                            alt={laptop.brand}
-                            className="w-12 h-12 rounded-xl object-cover bg-gray-50 shrink-0"
-                          />
-                        ) : (
-                          <div className="w-12 h-12 bg-gray-50 rounded-xl flex items-center justify-center shrink-0">
-                            <Laptop className="text-aastu-blue" size={24} />
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <h4 className="font-bold text-gray-800 text-sm truncate">
-                            {laptop.brand} {laptop.model}
-                          </h4>
-                          <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider truncate">
-                            {laptop.serial_number}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-3 shrink-0">
-                        <span
-                          className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                            hasAlert
-                              ? 'bg-rose-50 text-rose-600'
-                              : laptop.verification_status === 'VERIFIED'
-                                ? 'bg-emerald-50 text-emerald-600'
-                                : 'bg-amber-50 text-amber-600'
-                          }`}
-                        >
-                          {hasAlert ? laptop.security_status : laptop.verification_status}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => navigate('/student/laptops')}
-                          className="p-2 text-gray-400 hover:text-aastu-blue hover:bg-gray-50 rounded-lg transition-all"
-                          aria-label={`Open ${laptop.brand} ${laptop.model}`}
-                        >
-                          <ArrowRight size={18} />
-                        </button>
-                      </div>
-                    </div>
-                  )
-                })
-              ) : (
-                <div className="bg-white p-8 rounded-2xl border border-dashed border-gray-200 text-center">
-                  <p className="text-gray-400 text-sm mb-4">No laptops registered yet.</p>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/student/register')}
-                    className="text-aastu-blue font-bold text-sm flex items-center gap-2 mx-auto"
+                      <QrCode size={20} aria-hidden="true" /> Show pass
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              !error && (
+                <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center">
+                  <p className="font-semibold">You have not registered a laptop yet</p>
+                  <p className="text-slate-600 mt-1 mb-4">Register it once to get the QR code guards scan at the gate.</p>
+                  <Link
+                    to="/student/register"
+                    className="min-h-[48px] px-6 inline-flex items-center justify-center gap-2 rounded-xl bg-aastu-blue text-white font-semibold hover:bg-blue-800"
                   >
-                    <Plus size={16} /> Register New Laptop
-                  </button>
+                    <Plus size={20} aria-hidden="true" /> Register a laptop
+                  </Link>
                 </div>
-              )}
-            </div>
-          </section>
+              )
+            )}
+          </Section>
 
-          <section className="space-y-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold text-gray-800">Recent Gate Activity</h2>
-              <button
-                type="button"
-                onClick={() => navigate('/student/security')}
-                className="text-sm font-bold text-aastu-blue flex items-center gap-2 hover:gap-3 transition-all"
-              >
-                Security Status <ArrowRight size={16} />
-              </button>
-            </div>
-
-            <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden">
-              {activity.length > 0 ? (
-                <div className="divide-y divide-gray-50">
-                  {activity.slice(0, 4).map((entry) => (
-                    <div key={entry.id} className="p-4 flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                            entry.action === 'ENTRY'
-                              ? 'bg-emerald-50 text-emerald-600'
-                              : entry.action === 'EXIT'
-                                ? 'bg-blue-50 text-blue-600'
-                                : 'bg-rose-50 text-rose-600'
-                          }`}
-                        >
-                          {entry.action === 'ENTRY' ? (
-                            <Activity size={18} />
-                          ) : entry.action === 'EXIT' ? (
-                            <CheckCircle2 size={18} />
-                          ) : (
-                            <AlertTriangle size={18} />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-gray-800 truncate">
-                            {entry.brand} {entry.model}
-                            <span className="ml-2 text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                              {entry.action}
-                            </span>
-                          </p>
-                          <p className="text-xs text-gray-400 flex items-center gap-1.5 mt-0.5">
-                            <Clock size={12} /> {formatDateTime(entry.scanned_at)}
-                            {entry.scanned_by_name ? ` · ${entry.scanned_by_name}` : ''}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="text-[10px] text-gray-400 font-semibold uppercase tracking-wider shrink-0">
-                        {entry.scan_type || 'GATE'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="p-8 text-center">
-                  <p className="text-gray-400 text-sm">No gate activity recorded for your laptops yet.</p>
-                </div>
-              )}
-            </div>
-          </section>
+          {preferences.gateActivity && (
+            <Section title="Recent gate activity" to={activity.length ? '/student/security' : null} linkLabel="See all">
+              <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                <ActivityList entries={activity.slice(0, 4)} />
+              </div>
+            </Section>
+          )}
         </div>
 
-        <div className="space-y-8">
-          <section className="space-y-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold text-gray-800">Notifications</h2>
-              <button
-                type="button"
-                onClick={() => navigate('/student/notifications')}
-                className="text-xs font-bold text-aastu-blue uppercase tracking-widest hover:underline"
-              >
-                View All
-              </button>
-            </div>
-            <div className="bg-white rounded-3xl border border-gray-100 shadow-sm divide-y divide-gray-50 overflow-hidden">
-              {previewNotifications.length > 0 ? (
-                previewNotifications.map((notification) => (
-                  <NotificationItem key={notification.id} notification={notification} />
-                ))
-              ) : (
-                <div className="p-8 text-center">
-                  <div className="w-12 h-12 bg-gray-50 rounded-full flex items-center justify-center mx-auto mb-3">
-                    <Bell className="text-gray-200" size={22} />
-                  </div>
-                  <p className="text-gray-400 text-sm">No notifications yet</p>
-                </div>
-              )}
-            </div>
-          </section>
-
-          <section className="bg-gradient-to-br from-gray-900 to-blue-900 rounded-3xl p-8 text-white relative overflow-hidden group">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-white/5 rounded-full -mr-16 -mt-16 transition-transform group-hover:scale-150 duration-700"></div>
-            <h3 className="text-lg font-bold mb-2">Protect Your Device</h3>
-            <p className="text-sm text-gray-400 mb-6">
-              Register every laptop you bring to campus and keep its photo and serial number up to date.
-            </p>
-            <button
-              type="button"
-              onClick={() => navigate('/student/register')}
-              className="w-full py-3 bg-white/10 hover:bg-white/20 border border-white/10 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2"
-            >
-              <Plus size={16} /> Register Laptop
-            </button>
-          </section>
-        </div>
+        <Section title="Notifications" to={latest.length ? '/student/notifications' : null} linkLabel="See all">
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden divide-y divide-slate-100">
+            {latest.length > 0 ? (
+              latest.map((item) => <NotificationItem key={item.id} notification={item} />)
+            ) : (
+              <p className="px-5 py-8 text-center text-slate-600">Nothing new.</p>
+            )}
+          </div>
+        </Section>
       </div>
+
+      {passLaptop && <GatePassModal laptop={passLaptop} onClose={() => setPassLaptop(null)} />}
     </div>
   )
 }

@@ -3,6 +3,7 @@ import {
   scanLaptop,
   getLogs,
   lookupLaptop,
+  lookupStudent,
   getTodayStats,
   verifyLaptop,
   blockLaptop,
@@ -21,6 +22,7 @@ router.get('/logs', protect, allowRoles('ADMIN', 'GUARD'), getLogs)
 
 // New routes — all require GUARD or ADMIN
 router.get('/lookup', protect, allowRoles('GUARD', 'ADMIN'), lookupLaptop)
+router.get('/student', protect, allowRoles('GUARD', 'ADMIN'), lookupStudent)
 router.get('/stats/today', protect, allowRoles('GUARD', 'ADMIN'), getTodayStats)
 router.post('/verify/:laptopId', protect, allowRoles('GUARD', 'ADMIN'), verifyLaptop)
 router.post('/entry/:laptopId', protect, allowRoles('GUARD', 'ADMIN'), logEntry)

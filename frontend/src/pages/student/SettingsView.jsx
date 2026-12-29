@@ -1,41 +1,23 @@
-import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Bell, KeyRound, LogOut, Settings as SettingsIcon, ShieldCheck } from 'lucide-react'
+import { useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
+import PageHeader from '../../components/student/PageHeader'
+import { loadPreferences, savePreferences } from '../../utils/studentPreferences'
 
-const DEFAULT_PREFERENCES = {
-  securityAlerts: true,
-  gateActivity: true,
-}
-
-function loadPreferences(storageKey) {
-  try {
-    const raw = localStorage.getItem(storageKey)
-    const parsed = raw ? JSON.parse(raw) : {}
-    return { ...DEFAULT_PREFERENCES, ...(parsed && typeof parsed === 'object' ? parsed : {}) }
-  } catch {
-    return { ...DEFAULT_PREFERENCES }
-  }
-}
+const OPTIONS = [
+  { key: 'securityAlerts', label: 'Security warning', desc: 'Show a warning on Home when a laptop is lost, stolen or blocked.' },
+  { key: 'gateActivity', label: 'Recent gate activity', desc: 'Show the latest entries and exits on Home.' },
+]
 
 export default function SettingsView() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
-  const storageKey = `studentPortalSettings:${user?.id || 'guest'}`
-  const [preferences, setPreferences] = useState(() => loadPreferences(storageKey))
+  const [preferences, setPreferences] = useState(() => loadPreferences(user?.id))
 
-  useEffect(() => {
-    setPreferences(loadPreferences(storageKey))
-  }, [storageKey])
-
-  const togglePreference = (key) => {
+  const toggle = (key) => {
     const next = { ...preferences, [key]: !preferences[key] }
     setPreferences(next)
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next))
-    } catch {
-      /* Storage can be unavailable in private browsing; the toggle still updates in memory. */
-    }
+    savePreferences(user?.id, next)
   }
 
   const handleLogout = () => {
@@ -43,118 +25,56 @@ export default function SettingsView() {
     navigate('/login')
   }
 
-  const preferenceItems = [
-    {
-      key: 'securityAlerts',
-      label: 'Security alert banners',
-      desc: 'Highlight lost, stolen, or blocked laptops on your dashboard.',
-      icon: ShieldCheck,
-    },
-    {
-      key: 'gateActivity',
-      label: 'Gate activity summaries',
-      desc: 'Show recent entry and exit scans for your registered devices.',
-      icon: Bell,
-    },
-  ]
-
   return (
-    <div className="max-w-3xl mx-auto space-y-8 pb-12">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-800">Settings</h1>
-        <p className="text-sm text-gray-500">Customize your portal experience and manage your account</p>
-      </div>
+    <div className="max-w-2xl mx-auto space-y-6">
+      <PageHeader title="Settings" />
 
-      <div className="space-y-6">
-        <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden">
-          <div className="p-6 border-b border-gray-50 flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
-              <SettingsIcon size={20} />
-            </div>
-            <h3 className="font-bold text-gray-800">Portal Preferences</h3>
-          </div>
-          <div className="divide-y divide-gray-50">
-            {preferenceItems.map((item) => {
-              const Icon = item.icon
-              const enabled = Boolean(preferences[item.key])
-              return (
-                <div
-                  key={item.key}
-                  className="p-6 flex items-center justify-between gap-6 hover:bg-gray-50/50 transition-all"
-                >
-                  <div className="flex items-start gap-3">
-                    <Icon size={18} className="text-gray-400 mt-0.5 shrink-0" />
-                    <div>
-                      <p className="font-bold text-gray-700 text-sm">{item.label}</p>
-                      <p className="text-xs text-gray-500 mt-0.5">{item.desc}</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={enabled}
-                    aria-label={item.label}
-                    onClick={() => togglePreference(item.key)}
-                    className={`w-12 h-6 rounded-full transition-all relative shrink-0 ${
-                      enabled ? 'bg-aastu-blue' : 'bg-gray-200'
-                    }`}
-                  >
-                    <span
-                      className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${
-                        enabled ? 'left-7' : 'left-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-          <div className="px-6 pb-5 text-[11px] text-gray-400">
-            Preferences are stored locally on this device.
-          </div>
+      <section>
+        <h2 className="mb-2 text-lg font-bold text-slate-900">Home page</h2>
+        <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
+          {OPTIONS.map((option) => {
+            const enabled = Boolean(preferences[option.key])
+            return (
+              <button
+                key={option.key}
+                type="button"
+                role="switch"
+                aria-checked={enabled}
+                onClick={() => toggle(option.key)}
+                className="w-full flex items-center justify-between gap-5 px-4 sm:px-5 py-4 text-left"
+              >
+                <span>
+                  <span className="block font-semibold text-slate-800">{option.label}</span>
+                  <span className="block text-sm text-slate-600">{option.desc}</span>
+                </span>
+                <span className={`relative w-12 h-7 rounded-full shrink-0 transition-colors ${enabled ? 'bg-aastu-blue' : 'bg-slate-400'}`}>
+                  <span className={`absolute top-1 w-5 h-5 rounded-full bg-white transition-all ${enabled ? 'left-6' : 'left-1'}`} />
+                </span>
+              </button>
+            )
+          })}
         </div>
+        <p className="mt-2 text-sm text-slate-600">These choices are kept on this device.</p>
+      </section>
 
-        <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden">
-          <div className="p-6 border-b border-gray-50 flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
-              <KeyRound size={20} />
-            </div>
-            <h3 className="font-bold text-gray-800">Account &amp; Security</h3>
-          </div>
-          <div className="divide-y divide-gray-50">
-            <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <p className="font-bold text-gray-700 text-sm">Reset password</p>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Request a verification code and choose a new password for your account.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/forgot-password')}
-                className="px-5 py-2.5 bg-gray-50 text-gray-700 rounded-xl font-bold text-sm hover:bg-gray-100 transition-all"
-              >
-                Reset Password
-              </button>
-            </div>
-            <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <p className="font-bold text-gray-700 text-sm">Sign out</p>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  End your session on this device and return to the sign-in page.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-rose-50 text-rose-600 rounded-xl font-bold text-sm hover:bg-rose-100 transition-all"
-              >
-                <LogOut size={16} /> Sign Out
-              </button>
-            </div>
-          </div>
+      <section>
+        <h2 className="mb-2 text-lg font-bold text-slate-900">Account</h2>
+        <div className="grid sm:grid-cols-2 gap-2.5">
+          <Link
+            to="/forgot-password"
+            className="min-h-[50px] px-5 inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white font-semibold hover:bg-slate-50"
+          >
+            Reset password
+          </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="min-h-[50px] px-5 rounded-xl border border-rose-200 bg-white font-semibold text-rose-700 hover:bg-rose-50"
+          >
+            Sign out
+          </button>
         </div>
-      </div>
+      </section>
     </div>
   )
 }

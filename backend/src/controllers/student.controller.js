@@ -87,36 +87,6 @@ export const uploadSinglePhoto = async (req, res) => {
   return res.status(201).json({ photo: photoPath })
 }
 
-export const uploadOwnPhoto = async (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ message: 'No image file provided' })
-  }
-  try {
-    const userResult = await pool.query(
-      `SELECT "studentId" FROM "User" WHERE "id" = $1`,
-      [req.user.id]
-    )
-    const studentId = userResult.rows[0]?.studentId
-    if (!studentId) {
-      return res.status(404).json({ message: 'Student record not found' })
-    }
-
-    const photo = `${PUBLIC_PHOTO_DIR}/${req.file.filename}`
-    const result = await pool.query(
-      `UPDATE "Student" SET "photo" = $1 WHERE "id" = $2 RETURNING "id"`,
-      [photo, studentId]
-    )
-    if (!result.rows[0]) {
-      return res.status(404).json({ message: 'Student record not found' })
-    }
-
-    return res.json({ message: 'Photo updated successfully', photo })
-  } catch (err) {
-    console.error('UPLOAD OWN PHOTO ERROR:', err)
-    res.status(500).json({ message: 'Server error', error: err.message })
-  }
-}
-
 export const listStudents = async (req, res) => {
   try {
     const result = await pool.query(
@@ -354,22 +324,21 @@ export const uploadStudentPhotos = async (req, res) => {
 
       const storedFileName = `${username}${ext}`
       const destination = path.join(PHOTO_UPLOAD_DIR, storedFileName)
-      if (fs.existsSync(destination)) {
-        summary.skippedDuplicate++
-        summary.skipped.push({ file: entry.path, reason: 'Photo already exists' })
-        continue
-      }
+      // Validate in a temporary file first, so a bad upload never damages the
+      // photo that is already in place. A valid one replaces it.
+      const pending = `${destination}.${process.pid}-${Date.now()}.tmp`
 
       try {
         await new Promise((resolve, reject) => {
           entry
             .stream()
-            .pipe(fs.createWriteStream(destination, { flags: 'wx' }))
+            .on('error', reject)
+            .pipe(fs.createWriteStream(pending, { flags: 'wx' }))
             .on('finish', resolve)
             .on('error', reject)
         })
 
-        const header = await fsp.open(destination, 'r')
+        const header = await fsp.open(pending, 'r')
           .then(async fileHandle => {
             const buffer = Buffer.alloc(12)
             const { bytesRead } = await fileHandle.read(buffer, 0, 12, 0)
@@ -378,11 +347,13 @@ export const uploadStudentPhotos = async (req, res) => {
           })
 
         if (!hasValidImageSignature(header, ext)) {
-          await fsp.rm(destination, { force: true })
+          await fsp.rm(pending, { force: true })
           summary.skippedNonImage++
           summary.skipped.push({ file: entry.path, reason: 'Invalid image file' })
           continue
         }
+
+        await fsp.rename(pending, destination)
 
         const photoPath = `${PUBLIC_PHOTO_DIR}/${storedFileName}`
         await pool.query(
@@ -393,6 +364,7 @@ export const uploadStudentPhotos = async (req, res) => {
         summary.matched++
         summary.updated.push({ username, photo: photoPath })
       } catch (err) {
+        await fsp.rm(pending, { force: true }).catch(() => {})
         summary.failed++
         summary.skipped.push({ file: entry.path, reason: err.message })
       }

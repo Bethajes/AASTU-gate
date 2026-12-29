@@ -132,6 +132,20 @@ app.get('/api/_routes', (req, res) => {
 
 app.get('/', (req, res) => res.json({ message: 'AASTU Gate Pass API running' }))
 
+// Upload problems (wrong type, too large) reach the client as a readable JSON
+// message instead of Express's default HTML error page.
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err)
+  if (err?.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ message: 'File is too large. Images can be up to 5 MB.' })
+  }
+  if (err?.name === 'MulterError' || /^Only .+ allowed/.test(err?.message || '')) {
+    return res.status(400).json({ message: err.message })
+  }
+  console.error('UNHANDLED ERROR:', err)
+  res.status(err?.status || 500).json({ message: 'Something went wrong. Please try again.' })
+})
+
 const PORT = process.env.PORT || 5000
 const server = http.createServer(app)
 initWebSocket(server, corsOriginCheck)

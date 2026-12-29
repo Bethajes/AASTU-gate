@@ -1,14 +1,18 @@
 import multer from 'multer'
+import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
+const laptopUploadDir = path.join(__dirname, '../../uploads/laptops')
+
 // Configure storage
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, 'uploads/laptops/')
+    fs.mkdirSync(laptopUploadDir, { recursive: true })
+    cb(null, laptopUploadDir)
   },
   filename: (req, file, cb) => {
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9)

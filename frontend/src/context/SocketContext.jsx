@@ -12,23 +12,14 @@ export const useSocket = () => {
   return context || SOCKET_FALLBACK
 }
 
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+// Same rule as api/axios.js: local development always talks to the local
+// backend, even though VITE_API_URL points at the deployed one.
 const resolveSocketOrigin = () => {
-  const configured = import.meta.env.VITE_API_URL
-  if (configured) {
-    try {
-      return new URL(configured, window.location.origin).origin
-    } catch {
-      // Fall through to same-origin in local development.
-    }
-  }
-  if (typeof window !== 'undefined') {
-    const { hostname, origin } = window.location
-    if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]') {
-      return 'http://localhost:5001'
-    }
-    return origin
-  }
-  return 'http://localhost:5000'
+  if (LOCAL_HOSTNAMES.has(window.location.hostname)) return 'http://localhost:5001'
+  const configured = import.meta.env.VITE_API_URL || 'https://aastu-gate-backend.onrender.com/api'
+  return new URL(configured, window.location.origin).origin
 }
 
 export const SocketProvider = ({ children }) => {
