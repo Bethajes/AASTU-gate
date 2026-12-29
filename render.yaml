@@ -12,12 +12,11 @@ services:
     plan: free
     region: frankfurt
     buildCommand: npm install
-    # Create or update the database tables before starting the API.
-    startCommand: npx prisma migrate deploy && npm start
+    # Update the database tables and create the ADMIN and GUARD accounts if they
+    # are missing, then start the API. Render's free plan does not run
+    # initialDeployHook, so this happens here.
+    startCommand: npx prisma migrate deploy && npm run seed:missing && npm start
     healthCheckPath: /api/health
-    # Runs once after the first successful deploy: creates the ADMIN and GUARD
-    # accounts with the passwords below.
-    initialDeployHook: npm run seed
     envVars:
       - key: NODE_VERSION
         value: "22"

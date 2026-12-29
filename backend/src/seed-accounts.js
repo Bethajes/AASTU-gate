@@ -9,11 +9,17 @@
  * for local development only.
  *
  * Run: npm run seed
+ *
+ * `npm run seed:missing` runs on every start of the deployed server. It only
+ * creates accounts that do not exist yet, so passwords changed later are kept,
+ * and it skips an account whose password variable is not set.
  */
 
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
 import pool from './lib/db.js'
+
+const onlyMissing = process.argv.includes('--missing')
 
 const accounts = [
   {
@@ -22,6 +28,7 @@ const accounts = [
     email: 'admin@aastu.edu',
     password: process.env.ADMIN_PASSWORD || 'Admin@1234',
     role: 'ADMIN',
+    passwordVariable: 'ADMIN_PASSWORD',
   },
   {
     name: 'Gate Guard',
@@ -29,6 +36,7 @@ const accounts = [
     email: 'guard@aastu.edu',
     password: process.env.GUARD_PASSWORD || 'Guard@1234',
     role: 'GUARD',
+    passwordVariable: 'GUARD_PASSWORD',
   },
 ]
 
@@ -47,8 +55,17 @@ async function findExistingAccount(account) {
 }
 
 async function seedAccount(account) {
-  const hashed = await bcrypt.hash(account.password, 10)
   const existing = await findExistingAccount(account)
+
+  if (onlyMissing) {
+    if (existing) return
+    if (!process.env[account.passwordVariable]) {
+      console.warn(`${account.passwordVariable} is not set, so the ${account.username} account was not created.`)
+      return
+    }
+  }
+
+  const hashed = await bcrypt.hash(account.password, 10)
 
   if (existing) {
     await pool.query(

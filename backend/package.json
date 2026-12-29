@@ -11,6 +11,7 @@
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
     "seed": "node src/seed-accounts.js",
+    "seed:missing": "node src/seed-accounts.js --missing",
     "email:test": "node src/scripts/test-email.js",
     "test": "vitest run",
     "build": "npx prisma generate",
