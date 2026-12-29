@@ -37,6 +37,17 @@ services:
       # Comma-separated list of allowed frontend origins.
       - key: FRONTEND_URL
         sync: false
+      # Email delivery over HTTPS. Render's free tier blocks outbound SMTP, so
+      # use Resend (https://resend.com/api-keys). Verify your sending domain
+      # in Resend, then set EMAIL_FROM to an address on that domain.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      # Optional SendGrid fallback (used when RESEND_API_KEY is not set).
+      - key: SENDGRID_API_KEY
+        sync: false
+      # SMTP fallback for local development only (blocked on Render free tier).
       - key: SMTP_HOST
         value: smtp.gmail.com
       - key: SMTP_PORT

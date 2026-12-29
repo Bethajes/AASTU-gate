@@ -1,6 +1,7 @@
 import QRCode from 'qrcode'
 import pool from '../lib/db.js'
 import crypto from 'crypto'
+import { emitNotificationDelivered } from '../lib/websocket.js'
 
 // Generate 8-digit code
 const generate8DigitCode = () => {
@@ -502,9 +503,10 @@ export const reportLaptopSecurityStatus = async (req, res) => {
        VALUES ($1, $2, 'REPORT', $3, $4, $5, $6, $7)`,
       [crypto.randomUUID(), id, current.rows[0].securityStatus || 'ACTIVE', status, reason, userId, req.user.role]
     )
-    await client.query(
+    const notif = await client.query(
       `INSERT INTO "Notification" ("id", "type", "title", "body", "laptopId")
-       VALUES ($1, $2, $3, $4, $5)`,
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, type, title, body, "isRead", "createdAt", "laptopId"`,
       [
         crypto.randomUUID(),
         `LAPTOP_${status}`,
@@ -514,6 +516,7 @@ export const reportLaptopSecurityStatus = async (req, res) => {
       ]
     )
     await client.query('COMMIT')
+    emitNotificationDelivered({ roles: ['ADMIN', 'GUARD'], notification: notif.rows[0] })
     res.json({ message: `Laptop marked as ${status}`, laptop: laptopJson(updated.rows[0]) })
   } catch (err) {
     await client.query('ROLLBACK')
@@ -571,9 +574,10 @@ export const notifyLaptopFound = async (req, res) => {
        VALUES ($1, $2, 'FOUND', $3, 'ACTIVE', $4, $5, $6)`,
       [crypto.randomUUID(), id, laptop.securityStatus, note, userId, req.user.role]
     )
-    await client.query(
+    const notif = await client.query(
       `INSERT INTO "Notification" ("id", "type", "title", "body", "laptopId")
-       VALUES ($1, 'LAPTOP_FOUND', $2, $3, $4)`,
+       VALUES ($1, 'LAPTOP_FOUND', $2, $3, $4)
+       RETURNING id, type, title, body, "isRead", "createdAt", "laptopId"`,
       [
         crypto.randomUUID(),
         'Student Marked Laptop Found',
@@ -583,6 +587,7 @@ export const notifyLaptopFound = async (req, res) => {
     )
 
     await client.query('COMMIT')
+    emitNotificationDelivered({ roles: ['ADMIN', 'GUARD'], notification: notif.rows[0] })
     res.json({
       message: 'Laptop marked as active. Admins have been notified that it was found.',
       laptop: laptopJson(updated.rows[0]),
@@ -744,6 +749,65 @@ export const transferLaptop = async (req, res) => {
     res.status(500).json({ message: 'Server error', error: err.message })
   } finally {
     client.release()
+  }
+}
+
+// ─── Student: own gate activity ───────────────────────────────────────────────
+export const getMyGateActivity = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT gl.id,
+              gl."scanType" AS scan_type,
+              gl.action,
+              gl."scannedAt" AS scanned_at,
+              l.id AS laptop_id,
+              l.brand,
+              l.model,
+              l."serialNumber" AS serial_number,
+              guard."name" AS scanned_by_name
+       FROM "GateLog" gl
+       JOIN "Laptop" l ON gl."laptopId" = l.id
+       LEFT JOIN "User" guard ON gl."scannedById" = guard."id"
+       WHERE l."ownerId" = $1
+       ORDER BY gl."scannedAt" DESC
+       LIMIT 50`,
+      [req.user.id]
+    )
+    res.json(result.rows)
+  } catch (err) {
+    console.error('GET MY GATE ACTIVITY ERROR:', err)
+    res.status(500).json({ message: 'Server error', error: err.message })
+  }
+}
+
+// ─── Student: own laptop notifications ────────────────────────────────────────
+export const getMyNotifications = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT n.id, n.type, n.title, n.body, n."isRead", n."createdAt" AS "createdAt",
+              n."laptopId", l.brand, l.model, l."serialNumber" AS serial_number
+       FROM "Notification" n
+       JOIN "Laptop" l ON n."laptopId" = l.id
+       WHERE l."ownerId" = $1
+       ORDER BY n."createdAt" DESC
+       LIMIT 50`,
+      [req.user.id]
+    )
+    res.json(result.rows.map((row) => ({
+      id: row.id,
+      type: row.type,
+      title: row.title,
+      body: row.body,
+      isRead: row.isRead,
+      createdAt: row.createdAt,
+      laptopId: row.laptopId,
+      brand: row.brand,
+      model: row.model,
+      serial_number: row.serial_number,
+    })))
+  } catch (err) {
+    console.error('GET MY NOTIFICATIONS ERROR:', err)
+    res.status(500).json({ message: 'Server error', error: err.message })
   }
 }
 

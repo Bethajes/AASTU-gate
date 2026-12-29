@@ -1,5 +1,6 @@
 import pool from '../lib/db.js'
 import crypto from 'crypto'
+import { emitNotificationDelivered } from '../lib/websocket.js'
 
 // ---------------------------------------------------------------------------
 // Existing handlers (preserved for backward compatibility)
@@ -46,19 +47,17 @@ export const getLogs = async (req, res) => {
     const result = await pool.query(
       `SELECT gl.id, gl."scanType" as scan_type, gl."scannedAt" as scanned_at,
               gl."action" as action,
-              -- Laptop fields (null for guest rows)
               l."serialNumber" as serial_number, l.brand,
               l."registrantName" as registrant_name,
               l."registrantPhone" as registrant_phone,
               l."securityStatus" as security_status,
+              l."verificationStatus" as verification_status,
               owner."name" as owner_name,
-              -- Guest fields (null for laptop rows)
+              owner."studentId" as student_id,
               gp."guestName" as guest_name,
               gp."deviceBrand" as guest_brand,
               gp."serialNumber" as guest_serial,
-              -- Guard name
               guard."name" as scanned_by_name,
-              -- Type indicator
               CASE WHEN gl."guestPassId" IS NOT NULL THEN 'guest' ELSE 'laptop' END as type
        FROM "GateLog" gl
        LEFT JOIN "Laptop" l ON gl."laptopId" = l."id"
@@ -78,16 +77,46 @@ export const getLogs = async (req, res) => {
 // New handlers
 // ---------------------------------------------------------------------------
 
+const LAPTOP_LOOKUP_SELECT = `
+  SELECT l.id, l."serialNumber" as serial_number, l.brand, l.model,
+         l."qrCode" as qr_code, l."isInCampus" as is_in_campus,
+         l."photoUrl" as photo_url,
+         l."registrantName" as registrant_name,
+         l."registrantPhone" as registrant_phone,
+         l."securityStatus" as security_status,
+         l."reportReason" as report_reason,
+         l."reportedAt" as reported_at,
+         l."verificationStatus" as verification_status,
+         l."verifiedAt" as verified_at,
+         l."verifiedById" as verified_by_id,
+         vb."name" as verified_by_name,
+         owner."name" as owner_name,
+         owner."email" as owner_email,
+         owner."studentId" as student_id,
+         student."name" as student_full_name,
+         student."photo" as student_photo_url,
+         student.department as department,
+         student.email as student_email,
+         (SELECT MAX(gl."scannedAt") FROM "GateLog" gl
+          WHERE gl."laptopId" = l.id AND gl.action = 'ENTRY') as last_entry_at,
+         (SELECT MAX(gl."scannedAt") FROM "GateLog" gl
+          WHERE gl."laptopId" = l.id AND gl.action = 'EXIT') as last_exit_at
+  FROM "Laptop" l
+  JOIN "User" owner ON l."ownerId" = owner."id"
+  LEFT JOIN "Student" student ON owner."studentId" = student."id"
+  LEFT JOIN "User" vb ON l."verifiedById" = vb."id"
+`
+
 /**
- * GET /api/gate/lookup?code=&studentId=
+ * GET /api/gate/lookup?code=&studentId=&serialNumber=&guestName=
  * Requirements: 8.1, 3.2
  * Extended to also search GuestPass table (guest-registration req 2.1)
  */
 export const lookupLaptop = async (req, res) => {
-  const { code, studentId, guestName } = req.query
+  const { code, studentId, guestName, serialNumber } = req.query
 
-  if (!code && !studentId && !guestName) {
-    return res.status(400).json({ message: 'Provide code, studentId, or guestName query parameter' })
+  if (!code && !studentId && !guestName && !serialNumber) {
+    return res.status(400).json({ message: 'Provide code, studentId, serialNumber, or guestName query parameter' })
   }
 
   try {
@@ -134,55 +163,15 @@ export const lookupLaptop = async (req, res) => {
     let result
 
     if (code) {
+      result = await pool.query(`${LAPTOP_LOOKUP_SELECT} WHERE l."qrCode" = $1`, [code])
+    } else if (serialNumber) {
       result = await pool.query(
-        `SELECT l.id, l."serialNumber" as serial_number, l.brand, l.model,
-                l."qrCode" as qr_code, l."isInCampus" as is_in_campus,
-                l."photoUrl" as photo_url,
-                l."registrantName" as registrant_name,
-                l."registrantPhone" as registrant_phone,
-                l."securityStatus" as security_status,
-                l."reportReason" as report_reason,
-                l."reportedAt" as reported_at,
-                l."verificationStatus" as verification_status,
-                l."verifiedAt" as verified_at,
-                l."verifiedById" as verified_by_id,
-                vb."name" as verified_by_name,
-                owner."name" as owner_name,
-                owner."email" as owner_email,
-                owner."studentId" as student_id,
-                student."name" as student_full_name,
-                student."photo" as student_photo_url
-         FROM "Laptop" l
-         JOIN "User" owner ON l."ownerId" = owner."id"
-         LEFT JOIN "Student" student ON owner."studentId" = student."id"
-         LEFT JOIN "User" vb ON l."verifiedById" = vb."id"
-         WHERE l."qrCode" = $1`,
-        [code]
+        `${LAPTOP_LOOKUP_SELECT} WHERE LOWER(l."serialNumber") = LOWER($1)`,
+        [String(serialNumber).trim()]
       )
     } else {
       result = await pool.query(
-        `SELECT l.id, l."serialNumber" as serial_number, l.brand, l.model,
-                l."qrCode" as qr_code, l."isInCampus" as is_in_campus,
-                l."photoUrl" as photo_url,
-                l."registrantName" as registrant_name,
-                l."registrantPhone" as registrant_phone,
-                l."securityStatus" as security_status,
-                l."reportReason" as report_reason,
-                l."reportedAt" as reported_at,
-                l."verificationStatus" as verification_status,
-                l."verifiedAt" as verified_at,
-                l."verifiedById" as verified_by_id,
-                vb."name" as verified_by_name,
-                owner."name" as owner_name,
-                owner."email" as owner_email,
-                owner."studentId" as student_id,
-                student."name" as student_full_name,
-                student."photo" as student_photo_url
-         FROM "Laptop" l
-         JOIN "User" owner ON l."ownerId" = owner."id"
-         LEFT JOIN "Student" student ON owner."studentId" = student."id"
-         LEFT JOIN "User" vb ON l."verifiedById" = vb."id"
-         WHERE owner."studentId" = $1`,
+        `${LAPTOP_LOOKUP_SELECT} WHERE owner."studentId" = $1`,
         [studentId]
       )
     }
@@ -274,14 +263,20 @@ export const blockLaptop = async (req, res) => {
       [reason || null, laptopId]
     )
 
-    // Create admin notification
+    // Create admin/guard notification
     const title = `Laptop Blocked by Guard`
     const body = `${laptop.guard_name} blocked ${laptop.brand} ${laptop.model} (${laptop.serial_number}) owned by ${laptop.owner_name}${reason ? `. Reason: ${reason}` : '.'}`
-    await pool.query(
+    const notifId = crypto.randomUUID()
+    const notif = await pool.query(
       `INSERT INTO "Notification" ("id", "type", "title", "body", "laptopId", "guardId")
-       VALUES ($1, 'LAPTOP_BLOCKED', $2, $3, $4, $5)`,
-      [crypto.randomUUID(), title, body, laptopId, guardId]
+       VALUES ($1, 'LAPTOP_BLOCKED', $2, $3, $4, $5)
+       RETURNING id, type, title, body, "isRead", "createdAt", "laptopId", "guardId"`,
+      [notifId, title, body, laptopId, guardId]
     )
+    emitNotificationDelivered({
+      roles: ['ADMIN', 'GUARD'],
+      notification: notif.rows[0],
+    })
 
     res.json({ message: 'Laptop blocked successfully', laptop: updated.rows[0] })
   } catch (err) {
@@ -384,8 +379,50 @@ export const logExit = async (req, res) => {
 }
 
 /**
+ * GET /api/gate/stats/today
+ * Dashboard summary metrics for guard SOC.
+ */
+export const getTodayStats = async (req, res) => {
+  try {
+    const statsRes = await pool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM "GateLog"
+          WHERE action = 'ENTRY'
+            AND "scannedAt" >= date_trunc('day', NOW())) AS entries_today,
+         (SELECT COUNT(*)::int FROM "GateLog"
+          WHERE action = 'EXIT'
+            AND "scannedAt" >= date_trunc('day', NOW())) AS exits_today,
+         (SELECT COUNT(*)::int FROM "GateLog"
+          WHERE "scannedAt" >= date_trunc('day', NOW())) AS scans_today,
+         (SELECT COUNT(*)::int FROM "Laptop"
+          WHERE "verifiedAt" >= date_trunc('day', NOW())) AS laptops_verified_today,
+         (SELECT COUNT(*)::int FROM "Laptop"
+          WHERE "verificationStatus" = 'PENDING') AS pending_verifications,
+         (SELECT COUNT(*)::int FROM "Laptop"
+          WHERE "isInCampus" = true) AS laptops_in_campus,
+         (SELECT COUNT(*)::int FROM "Notification"
+          WHERE type IN ('LAPTOP_BLOCKED', 'LAPTOP_LOST', 'LAPTOP_STOLEN')
+            AND "isRead" = false) AS security_alerts`
+    )
+    const row = statsRes.rows[0] || {}
+    res.json({
+      entriesToday: row.entries_today ?? 0,
+      exitsToday: row.exits_today ?? 0,
+      scansToday: row.scans_today ?? 0,
+      laptopsVerifiedToday: row.laptops_verified_today ?? 0,
+      pendingVerifications: row.pending_verifications ?? 0,
+      laptopsInCampus: row.laptops_in_campus ?? 0,
+      securityAlerts: row.security_alerts ?? 0,
+    })
+  } catch (err) {
+    console.error('GET TODAY STATS ERROR:', err)
+    res.status(500).json({ message: 'Server error', error: err.message })
+  }
+}
+
+/**
  * GET /api/gate/notifications
- * Returns unread notifications for admins.
+ * Returns recent notifications for guard/admin dashboards.
  */
 export const getNotifications = async (req, res) => {
   try {

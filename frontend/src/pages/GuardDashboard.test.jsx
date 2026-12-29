@@ -16,6 +16,11 @@ vi.mock('../api/gate', () => ({
   logExit: vi.fn(),
   blockLaptop: vi.fn(),
   fetchLogs: vi.fn().mockResolvedValue({ data: [] }),
+  fetchTodayStats: vi.fn().mockResolvedValue({
+    data: { entriesToday: 0, exitsToday: 0, scansToday: 0, securityAlerts: 0 },
+  }),
+  fetchNotifications: vi.fn().mockResolvedValue({ data: [] }),
+  markNotificationsRead: vi.fn().mockResolvedValue({ data: { message: 'ok' } }),
   registerGuest: vi.fn(),
   guestEntry: vi.fn(),
   guestExit: vi.fn(),
@@ -54,6 +59,11 @@ describe('GuardDashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     gateApi.fetchLogs.mockResolvedValue({ data: [] })
+    gateApi.fetchTodayStats.mockResolvedValue({
+      data: { entriesToday: 0, exitsToday: 0, scansToday: 0, securityAlerts: 0 },
+    })
+    gateApi.fetchNotifications.mockResolvedValue({ data: [] })
+    gateApi.markNotificationsRead.mockResolvedValue({ data: { message: 'ok' } })
   })
 
   // ── Requirement 3.1 ──────────────────────────────────────────────────────

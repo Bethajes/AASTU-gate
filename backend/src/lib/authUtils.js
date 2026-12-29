@@ -6,7 +6,34 @@ import jwt from 'jsonwebtoken'
  * firstname.fathername@aastustudents.edu.et (freshman)
  */
 export function isInstitutionalEmail(email) {
-  return /^[a-zA-Z]+\.[a-zA-Z]+@aastustudents?\.edu\.et$/.test(email)
+  return /^[a-zA-Z0-9._%+-]+@aastustudents?\.edu\.et$/.test(String(email || ''))
+}
+
+/**
+ * Test email addresses that may be used to exercise the activation flow
+ * without a real AASTU institutional address. Override with a comma-separated
+ * TEST_EMAILS env var; defaults to the project's test address.
+ */
+const TEST_EMAILS = new Set(
+  (process.env.TEST_EMAILS || 'bethelberi@gmail.com')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+)
+
+export function isTestEmail(email) {
+  if (typeof email !== 'string') return false
+  const normalized = email.trim().toLowerCase()
+  if (TEST_EMAILS.has(normalized)) return true
+  // Support sub-addressing for the configured Gmail test inbox (bethelberi+...).
+  return normalized.startsWith('bethelberi+') && normalized.endsWith('@gmail.com')
+}
+
+/**
+ * Returns true for AASTU institutional emails and allow-listed test emails.
+ */
+export function isAllowedEmail(email) {
+  return isInstitutionalEmail(email) || isTestEmail(email)
 }
 
 /**

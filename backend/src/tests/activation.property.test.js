@@ -12,7 +12,7 @@ import crypto from 'crypto'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import pool from '../lib/db.js'
-import { activateStudent, setPassword, login } from '../controllers/auth.controller.js'
+import { activateStudent, setPassword, login, uploadActivationPhoto } from '../controllers/auth.controller.js'
 import { generateOtpToken } from '../lib/authUtils.js'
 
 const JWT_SECRET = process.env.JWT_SECRET || 'aastusecretkey123'
@@ -36,7 +36,7 @@ function makeReqRes(body = {}) {
 }
 
 /** Insert a Student row directly and track it for cleanup. */
-async function insertStudent({ id, username, name, email, department, photo = null, isActivated = false }) {
+async function insertStudent({ id, username, name, email, department, photo = '/uploads/photos/test-student.jpg', isActivated = false }) {
   const uname = username || `auto-${crypto.randomUUID().slice(0, 8)}`
   await pool.query(
     `INSERT INTO "Student" ("id", "username", "name", "email", "photo", "department", "isActivated")
@@ -334,6 +334,148 @@ describe('Property 7: Successful set-password creates a STUDENT User, saves emai
 })
 
 // ---------------------------------------------------------------------------
+// Activation photo requirement
+// ---------------------------------------------------------------------------
+describe('Activation photo requirement', () => {
+  it('set-password returns 400 when the student has not uploaded a photo', async () => {
+    const id = uniqueStudentId()
+    const username = `ph-${crypto.randomUUID().slice(0, 6)}`
+    const email = uniqueEmail()
+    createdStudentIds.push(id)
+    await insertStudent({ id, username, name: 'No Photo Student', email, department: 'CS', photo: null, isActivated: false })
+
+    const token = generateOtpToken(id, email)
+    const { req, res } = makeReqRes({ student_id: id, otpToken: token, password: 'validpass123' })
+    await setPassword(req, res)
+
+    if (res.statusCode !== 400) {
+      throw new Error(`Expected 400 when photo is missing, got ${res.statusCode}: ${JSON.stringify(res.body)}`)
+    }
+
+    const userRow = await pool.query(`SELECT "id" FROM "User" WHERE "studentId" = $1`, [id])
+    if (userRow.rows.length > 0) throw new Error('No User record should be created without a photo')
+  })
+
+  it('uploadActivationPhoto stores the uploaded photo path for a valid OTP token', async () => {
+    const id = uniqueStudentId()
+    const username = `up-${crypto.randomUUID().slice(0, 6)}`
+    const email = uniqueEmail()
+    createdStudentIds.push(id)
+    await insertStudent({ id, username, name: 'Uploading Student', email, department: 'CS', photo: null, isActivated: false })
+
+    const token = generateOtpToken(id, email)
+    const { req, res } = makeReqRes({ student_id: id, otpToken: token })
+    req.file = { filename: 'uploaded-photo.jpg' }
+    await uploadActivationPhoto(req, res)
+
+    if (res.statusCode !== 201) {
+      throw new Error(`Expected 201 for photo upload, got ${res.statusCode}: ${JSON.stringify(res.body)}`)
+    }
+    const expectedPhoto = '/uploads/photos/uploaded-photo.jpg'
+    if (res.body.photo !== expectedPhoto) {
+      throw new Error(`Expected photo ${expectedPhoto}, got ${res.body.photo}`)
+    }
+
+    const row = await pool.query(`SELECT "photo" FROM "Student" WHERE "id" = $1`, [id])
+    if (row.rows[0]?.photo !== expectedPhoto) {
+      throw new Error(`Expected Student.photo=${expectedPhoto}, got ${row.rows[0]?.photo}`)
+    }
+  })
+
+  it('uploadActivationPhoto rejects a request without a file', async () => {
+    const id = uniqueStudentId()
+    const username = `nf-${crypto.randomUUID().slice(0, 6)}`
+    const email = uniqueEmail()
+    createdStudentIds.push(id)
+    await insertStudent({ id, username, name: 'No File Student', email, department: 'CS', photo: null, isActivated: false })
+
+    const token = generateOtpToken(id, email)
+    const { req, res } = makeReqRes({ student_id: id, otpToken: token })
+    await uploadActivationPhoto(req, res)
+
+    if (res.statusCode !== 400) {
+      throw new Error(`Expected 400 without file, got ${res.statusCode}: ${JSON.stringify(res.body)}`)
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Allow-listed test emails can be reused across activation runs
+// ---------------------------------------------------------------------------
+describe('Test email reuse', () => {
+  it('activates a new student with a test email even when another account already uses it', async () => {
+    const existingId = uniqueStudentId()
+    const newId = uniqueStudentId()
+    const testEmail = `bethelberi+reuse${crypto.randomUUID().slice(0, 8)}@gmail.com`
+    createdStudentIds.push(existingId, newId)
+
+    await insertStudent({
+      id: existingId,
+      username: `te1-${crypto.randomUUID().slice(0, 6)}`,
+      name: 'Existing Test Student',
+      email: testEmail,
+      department: 'CS',
+      isActivated: true,
+    })
+    await pool.query(
+      `INSERT INTO "User" ("id", "name", "email", "password", "studentId", "role", "isVerified")
+       VALUES ($1, $2, $3, $4, $5, 'STUDENT'::"Role", true)`,
+      [
+        crypto.randomUUID(),
+        'Existing Test Student',
+        testEmail,
+        await bcrypt.hash('oldpass123', 10),
+        existingId,
+      ]
+    )
+
+    await insertStudent({
+      id: newId,
+      username: `te2-${crypto.randomUUID().slice(0, 6)}`,
+      name: 'New Test Student',
+      email: null,
+      department: 'CS',
+      isActivated: false,
+    })
+
+    const token = generateOtpToken(newId, testEmail)
+    const { req, res } = makeReqRes({ student_id: newId, otpToken: token, password: 'newpass123' })
+    await setPassword(req, res)
+
+    if (res.statusCode !== 201) {
+      throw new Error(`Expected 201 for reused test email, got ${res.statusCode}: ${JSON.stringify(res.body)}`)
+    }
+
+    const newUser = await pool.query(
+      `SELECT "email", "studentId" FROM "User" WHERE "studentId" = $1`,
+      [newId]
+    )
+    if (!newUser.rows[0]) throw new Error('No User created for test email activation')
+    const storedEmail = String(newUser.rows[0].email || '').toLowerCase()
+    if (!storedEmail.startsWith('bethelberi+') || !storedEmail.endsWith('@gmail.com')) {
+      throw new Error(`Expected unique test email alias, got "${storedEmail}"`)
+    }
+
+    const newStudent = await pool.query(
+      `SELECT "isActivated", "email" FROM "Student" WHERE "id" = $1`,
+      [newId]
+    )
+    if (!newStudent.rows[0]?.isActivated) throw new Error('Student should be activated with test email')
+    if (String(newStudent.rows[0].email || '').toLowerCase() !== storedEmail) {
+      throw new Error('Student email and User email should match')
+    }
+
+    const existingUser = await pool.query(
+      `SELECT "email" FROM "User" WHERE "studentId" = $1`,
+      [existingId]
+    )
+    if (existingUser.rows[0]?.email !== testEmail) {
+      throw new Error('Existing account email should remain unchanged')
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Property 8: Password is stored as a bcrypt hash (round-trip)
 // Feature: preloaded-student-activation, Property 8: Password is stored as a bcrypt hash (round-trip)
 // Validates: Requirements 3.2
@@ -550,6 +692,31 @@ describe('Property 10: Duplicate email is rejected on set-password', () => {
       { numRuns: 50 }
     )
   }, 60000)
+})
+
+describe('Property 11: Re-added student can reuse their own email after stale user row remains', () => {
+  it('set-password succeeds when the only existing account with that email belongs to the same student', async () => {
+    const id = uniqueStudentId()
+    const username = `u-${crypto.randomUUID().slice(0, 8)}`
+    const email = `test-${crypto.randomUUID().slice(0, 8)}@aastustudent.edu.et`
+    createdStudentIds.push(id)
+
+    await insertStudent({ id, username, name: 'Readded Student', department: 'CS', isActivated: false })
+    const hashedPassword = await bcrypt.hash('oldpass123', 10)
+    await pool.query(
+      `INSERT INTO "User" ("id", "name", "email", "password", "studentId", "role", "isVerified")
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [crypto.randomUUID(), 'Stale Student Record', email, hashedPassword, id, 'STUDENT', true]
+    )
+
+    const token = generateOtpToken(id, email)
+    const { req, res } = makeReqRes({ student_id: id, otpToken: token, password: 'newpass123' })
+    await setPassword(req, res)
+
+    if (res.statusCode !== 201) {
+      throw new Error(`Expected 201 for re-added student setPassword, got ${res.statusCode}: ${JSON.stringify(res.body)}`)
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------

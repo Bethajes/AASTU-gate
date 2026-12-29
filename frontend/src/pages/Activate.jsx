@@ -6,7 +6,20 @@ import AASTULogo from '../components/AASTULogo'
 import AuthPageLayout from '../components/AuthPageLayout'
 import { buildPhotoUrl } from '../utils/photoUrl'
 
-const INSTITUTIONAL_EMAIL_RE = /^[a-zA-Z]+\.[a-zA-Z]+@aastustudents?\.edu\.et$/
+const INSTITUTIONAL_EMAIL_RE = /^[a-zA-Z0-9._%+-]+@aastustudents?\.edu\.et$/
+// Allow-listed test emails that bypass the institutional-domain check.
+const TEST_EMAILS = new Set(['bethelberi@gmail.com'])
+
+const isTestEmail = (val) => {
+  const normalized = val.trim().toLowerCase()
+  return (
+    TEST_EMAILS.has(normalized) ||
+    (normalized.startsWith('bethelberi+') && normalized.endsWith('@gmail.com'))
+  )
+}
+
+const isAllowedEmail = (val) =>
+  INSTITUTIONAL_EMAIL_RE.test(val.trim()) || isTestEmail(val)
 
 // Step 1: Enter student ID + institutional email, sends OTP
 function StepIdAndEmail({ onSuccess }) {
@@ -17,30 +30,36 @@ function StepIdAndEmail({ onSuccess }) {
 
   // Email availability state: null | 'checking' | 'available' | 'taken' | 'not_institutional'
   const [emailStatus, setEmailStatus] = useState(null)
-  const debounceRef = useRef(null)
 
-  const handleEmailChange = (e) => {
-    const val = e.target.value
-    setEmail(val)
+  useEffect(() => {
     setEmailStatus(null)
-
-    clearTimeout(debounceRef.current)
-
-    if (!val || !INSTITUTIONAL_EMAIL_RE.test(val)) {
-      if (val && !INSTITUTIONAL_EMAIL_RE.test(val)) setEmailStatus('not_institutional')
-      return
+    const trimmedEmail = email.trim()
+    if (!trimmedEmail) return undefined
+    if (!isAllowedEmail(trimmedEmail)) {
+      setEmailStatus('not_institutional')
+      return undefined
     }
 
     setEmailStatus('checking')
-    debounceRef.current = setTimeout(async () => {
+    let cancelled = false
+    const timer = setTimeout(async () => {
       try {
-        const res = await API.get('/auth/check-email', { params: { email: val } })
-        setEmailStatus(res.data.available ? 'available' : (res.data.reason || 'taken'))
+        const res = await API.get('/auth/check-email', {
+          params: { email: trimmedEmail, student_id: studentId.trim() },
+        })
+        if (!cancelled) {
+          setEmailStatus(res.data.available ? 'available' : (res.data.reason || 'taken'))
+        }
       } catch {
-        setEmailStatus(null)
+        if (!cancelled) setEmailStatus(null)
       }
     }, 600)
-  }
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [email, studentId])
 
   const emailHint = () => {
     if (emailStatus === 'checking') return { text: 'Checking availability…', color: '#888' }
@@ -99,7 +118,7 @@ function StepIdAndEmail({ onSuccess }) {
             }}
             type="email"
             value={email}
-            onChange={handleEmailChange}
+            onChange={e => setEmail(e.target.value)}
             placeholder="firstname.fathername@aastustudent(s).edu.et"
             required
           />
@@ -115,7 +134,7 @@ function StepIdAndEmail({ onSuccess }) {
       </form>
 
       <p style={styles.link}>
-        Already activated? <Link to="/login">Sign in</Link>
+        Already activated? <Link to="/login/signin">Sign in</Link>
       </p>
     </>
   )
@@ -227,19 +246,89 @@ function StepOtpInput({ studentId, email, onSuccess }) {
   )
 }
 
-// Step 3: Confirm identity — shows photo, name, department
+// Step 3: Confirm identity and upload a profile photo
 function StepConfirmIdentity({ student, onConfirm }) {
-  const photoSrc = buildPhotoUrl(student.photo)
+  const existingPhotoSrc = buildPhotoUrl(student.photo)
+  const [selectedFile, setSelectedFile] = useState(null)
+  const [preview, setPreview] = useState(existingPhotoSrc)
+  const [error, setError] = useState('')
+  const [uploading, setUploading] = useState(false)
+  const fileInputRef = useRef(null)
+  const objectUrlRef = useRef(null)
+
+  useEffect(() => {
+    return () => {
+      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
+    }
+  }, [])
+
+  const handleFileChange = (e) => {
+    const file = e.target.files?.[0]
+    setError('')
+    if (!file) {
+      setSelectedFile(null)
+      setPreview(existingPhotoSrc)
+      return
+    }
+
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp']
+    const validExtension = /\.(jpe?g|png|webp)$/i.test(file.name || '')
+    if ((file.type && !allowedTypes.includes(file.type)) || !validExtension) {
+      setError('Please upload a JPG, PNG, or WEBP image')
+      e.target.value = ''
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Photo must be 5MB or smaller')
+      e.target.value = ''
+      return
+    }
+
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current)
+      objectUrlRef.current = null
+    }
+    const objectUrl = typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null
+    objectUrlRef.current = objectUrl
+    setSelectedFile(file)
+    setPreview(objectUrl || existingPhotoSrc)
+  }
+
+  const handleSubmit = async () => {
+    if (!selectedFile) {
+      setError('Please upload your photo to continue')
+      return
+    }
+
+    setUploading(true)
+    setError('')
+    try {
+      const formData = new FormData()
+      formData.append('photo', selectedFile)
+      formData.append('student_id', student.student_id)
+      formData.append('otpToken', student.otpToken)
+      const res = await API.post('/auth/activation-photo', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      onConfirm(res.data.photo)
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to upload photo')
+    } finally {
+      setUploading(false)
+    }
+  }
 
   return (
     <>
       <h1 style={styles.title}>Confirm Your Identity</h1>
-      <p style={styles.subtitle}>Is this you? Review your details before continuing.</p>
+      <p style={styles.subtitle}>Upload a clear photo of yourself and review your details before continuing.</p>
+
+      {error && <div style={styles.error} role="alert">{error}</div>}
 
       <div style={styles.identityCard}>
-        {photoSrc ? (
+        {preview ? (
           <img
-            src={photoSrc}
+            src={preview}
             alt={`${student.name} profile`}
             style={styles.photo}
           />
@@ -256,8 +345,36 @@ function StepConfirmIdentity({ student, onConfirm }) {
         </div>
       </div>
 
-      <button style={styles.button} onClick={onConfirm}>
-        Confirm &amp; Continue
+      <div style={styles.field}>
+        <label style={styles.label}>Your Photo *</label>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          onChange={handleFileChange}
+          style={{ display: 'none' }}
+          aria-label="Upload profile photo"
+        />
+        <button
+          type="button"
+          style={styles.uploadButton}
+          onClick={() => fileInputRef.current?.click()}
+          disabled={uploading}
+        >
+          {selectedFile ? 'Choose a Different Photo' : 'Upload Photo'}
+        </button>
+        {selectedFile && <p style={styles.fileName}>{selectedFile.name}</p>}
+        <p style={styles.hint}>
+          JPG, PNG, or WEBP · max 5MB. This photo will be shown to security guards at the gate.
+        </p>
+      </div>
+
+      <button
+        style={{ ...styles.button, opacity: uploading ? 0.6 : 1 }}
+        onClick={handleSubmit}
+        disabled={uploading}
+      >
+        {uploading ? 'Uploading...' : 'Confirm & Continue'}
       </button>
     </>
   )
@@ -360,7 +477,8 @@ export default function Activate() {
     setStep(3)
   }
 
-  const handleConfirm = () => {
+  const handleConfirm = (photo) => {
+    setStudentData(prev => ({ ...prev, photo }))
     setStep(4)
   }
 
@@ -574,5 +692,31 @@ const styles = {
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
+  },
+  uploadButton: {
+    width: '100%',
+    padding: '12px 16px',
+    background: '#f8f9ff',
+    color: '#0033A0',
+    border: '2px dashed #0033A0',
+    borderRadius: '10px',
+    fontSize: '14px',
+    fontWeight: '600',
+    cursor: 'pointer',
+    transition: 'background 0.2s',
+  },
+  fileName: {
+    margin: '8px 0 0',
+    fontSize: '13px',
+    color: '#276749',
+    textAlign: 'center',
+    wordBreak: 'break-all',
+  },
+  hint: {
+    margin: '8px 0 0',
+    fontSize: '12px',
+    color: '#5c6570',
+    textAlign: 'center',
+    lineHeight: 1.4,
   },
 }

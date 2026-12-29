@@ -1,13 +1,14 @@
 import API from './axios'
 
 /**
- * Look up a laptop or guest pass by 8-digit code or student ID.
- * @param {Object} query - { code?: string, studentId?: string }
+ * Look up a laptop or guest pass by 8-digit code, student ID, serial number, or guest name.
+ * @param {Object} query - { code?: string, studentId?: string, serialNumber?: string, guestName?: string }
  */
 export const lookupLaptop = (query) => {
   const params = new URLSearchParams()
   if (query.code) params.append('code', query.code)
   if (query.studentId) params.append('studentId', query.studentId)
+  if (query.serialNumber) params.append('serialNumber', query.serialNumber)
   if (query.guestName) params.append('guestName', query.guestName)
   return API.get(`/gate/lookup?${params.toString()}`)
 }
@@ -27,7 +28,10 @@ export const blockLaptop = (id, reason) => API.post(`/gate/block/${id}`, { reaso
 /** Fetch all gate log records ordered by timestamp descending. */
 export const fetchLogs = () => API.get('/gate/logs')
 
-/** Fetch admin notifications. */
+/** Fetch today's gate summary metrics. */
+export const fetchTodayStats = () => API.get('/gate/stats/today')
+
+/** Fetch admin/guard notifications. */
 export const fetchNotifications = () => API.get('/gate/notifications')
 
 /** Mark all notifications as read. */

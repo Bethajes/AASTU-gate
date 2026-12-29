@@ -157,7 +157,7 @@ function StepBar({ step }) {
               transition:'all .3s',
               boxShadow: i === step ? `0 0 0 4px #C7D2FE` : 'none',
             }}>{i < step ? '✓' : i+1}</div>
-            <span style={{ fontSize:11, fontWeight:600, color: i <= step ? C.navy : C.muted, whiteSpace:'nowrap' }}>{s}</span>
+            <span className="sd-step-label" style={{ fontSize:11, fontWeight:600, color: i <= step ? C.navy : C.muted, whiteSpace:'nowrap' }}>{s}</span>
           </div>
           {i < steps.length-1 && (
             <div style={{ flex:1, height:2, background: i < step ? C.navy : '#E2E8F4', margin:'0 6px', marginBottom:18, transition:'all .3s' }} />
@@ -297,7 +297,23 @@ export default function StudentDashboard() {
           .badge-group { flex-direction:row !important; flex-wrap:wrap !important; justify-content:flex-start !important; }
           .action-row { display:grid !important; grid-template-columns:1fr 1fr !important; }
           .found-btn { grid-column:1/-1 !important; }
+          .sd-card { padding: 18px !important; }
         }
+         @media(max-width:768px){
+           .sd-card { padding: 18px !important; border-radius: 14px !important; }
+           .laptop-card-inner { flex-direction:column !important; align-items:stretch !important; gap: 12px !important; }
+           .badge-group { flex-direction:row !important; flex-wrap:wrap !important; justify-content:flex-start !important; align-items:flex-start !important; gap: 6px !important; }
+           .action-row { display:grid !important; grid-template-columns:1fr 1fr !important; gap: 8px !important; }
+           .sd-filter-chip { padding: 5px 10px !important; font-size: 10px !important; }
+           .sd-filter-row { flex-wrap: nowrap !important; overflow-x: auto !important; padding-bottom: 4px !important; -webkit-overflow-scrolling: touch; }
+           .sd-card input, .sd-card textarea, .sd-card select { font-size: 16px !important; }
+           .sd-card button { min-height: 42px; }
+         }
+         @media(max-width:480px){
+           .sd-card { padding: 14px !important; }
+           .action-row { grid-template-columns:1fr !important; }
+           .sd-qr-img { width: 140px !important; height: 140px !important; }
+         }
       `}</style>
 
       <AASTUHeader subtitle="Student Portal" />
@@ -305,7 +321,7 @@ export default function StudentDashboard() {
       <div style={{ flex:1, maxWidth:900, margin:'32px auto', padding:'0 20px', width:'100%', boxSizing:'border-box', display:'flex', flexDirection:'column', gap:24 }}>
 
         {/* ── Register form ── */}
-        <div style={{ ...ls.card, animation:'fadeSlide .4s ease' }}>
+        <div className="sd-card" style={{ ...ls.card, animation:'fadeSlide .4s ease' }}>
           {/* header */}
           <div style={{ display:'flex', alignItems:'center', gap:14, marginBottom:24 }}>
             <div style={{ width:44, height:44, borderRadius:12, background:`linear-gradient(135deg,${C.navy},${C.navyDk})`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:20, flexShrink:0 }}>💻</div>
@@ -364,10 +380,10 @@ export default function StudentDashboard() {
             <div style={{ marginTop:24, background:C.surface, border:`1px solid ${C.border}`, borderRadius:16, padding:28, textAlign:'center', animation:'fadeSlide .4s ease' }}>
               <div style={{ fontSize:15, fontWeight:700, color:C.navy, marginBottom:4 }}>📱 Print & stick this QR on your laptop</div>
               <div style={{ fontSize:13, color:C.muted, marginBottom:20 }}>Guard will scan it at the gate for quick entry</div>
-              <img src={qrImage} alt="QR Code" style={{ width:180, height:180, borderRadius:12, border:`3px solid ${C.border}`, display:'block', margin:'0 auto 20px' }} />
+              <img className="sd-qr-img" src={qrImage} alt="QR Code" style={{ width:180, height:180, borderRadius:12, border:`3px solid ${C.border}`, display:'block', margin:'0 auto 20px' }} />
               <div style={{ background:C.goldLt, border:`2px solid ${C.gold}`, borderRadius:14, padding:'20px 24px', marginBottom:18 }}>
                 <div style={{ fontSize:12, color:C.orange, fontWeight:600, marginBottom:10 }}>📢 If QR scanner fails, read out this code to the guard:</div>
-                <div style={{ fontSize:48, fontWeight:800, fontFamily:"'DM Mono', monospace", color:C.navy, letterSpacing:10, margin:'4px 0 8px' }}>{qrCodeNumber}</div>
+                <div className="sd-code" style={{ fontSize:'clamp(32px, 9vw, 48px)', fontWeight:800, fontFamily:"'DM Mono', monospace", color:C.navy, letterSpacing:'clamp(4px, 2vw, 10px)', margin:'4px 0 8px', wordBreak:'break-all' }}>{qrCodeNumber}</div>
                 <div style={{ fontSize:12, color:C.muted }}>Guard types these 8 digits into the system</div>
               </div>
               <a href={qrImage} download="laptop-qr.png">
@@ -378,7 +394,7 @@ export default function StudentDashboard() {
         </div>
 
         {/* ── My Laptops ── */}
-        <div style={ls.card}>
+        <div className="sd-card" style={ls.card}>
           {/* header + filter */}
           <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:12, marginBottom:20 }}>
             <div style={{ display:'flex', alignItems:'center', gap:12 }}>
@@ -389,9 +405,9 @@ export default function StudentDashboard() {
               </div>
             </div>
             {/* filter chips */}
-            <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+            <div className="sd-filter-row" style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
               {filterOptions.map(f => (
-                <button key={f} className="filter-chip" onClick={() => setFilter(f)} style={{
+                <button key={f} className="filter-chip sd-filter-chip" onClick={() => setFilter(f)} style={{
                   padding:'6px 14px', borderRadius:20, fontSize:11, fontWeight:700, cursor:'pointer', transition:'all .18s',
                   background: filter === f ? C.navy : C.surface,
                   color:       filter === f ? '#fff'  : C.muted,

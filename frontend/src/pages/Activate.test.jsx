@@ -50,7 +50,7 @@ async function submitStep1(container) {
     target: { value: EMAIL },
   })
   await waitFor(() => expect(API.get).toHaveBeenCalledWith('/auth/check-email', {
-    params: { email: EMAIL },
+    params: { email: EMAIL, student_id: STUDENT_ID },
   }))
   await waitFor(() =>
     expect(view.getByRole('button', { name: /send verification code/i })).not.toBeDisabled()
@@ -76,6 +76,17 @@ const verifyOtpResponse = {
   department: 'CS',
   username: 'ETS02315',
   photo: null,
+}
+
+const PHOTO_FILE = new File(['photo-bytes'], 'student.jpg', { type: 'image/jpeg' })
+
+async function uploadPhotoAndConfirm(container) {
+  const view = within(container)
+  const fileInput = container.querySelector('input[type="file"]')
+  fireEvent.change(fileInput, { target: { files: [PHOTO_FILE] } })
+  await act(async () => {
+    fireEvent.click(view.getByRole('button', { name: /confirm/i }))
+  })
 }
 
 // Testing Library collapses runs of whitespace when matching element text, so
@@ -236,23 +247,28 @@ describe('Activate wizard step flow', () => {
     API.post
       .mockResolvedValueOnce({ data: { message: 'OTP sent' } })
       .mockResolvedValueOnce({ data: verifyOtpResponse })
+      .mockResolvedValueOnce({ data: { photo: '/uploads/photos/student.jpg' } })
 
     const container = renderActivate()
     await submitStep1(container)
     submitOtp(container)
 
     await waitFor(() => within(container).getByRole('button', { name: /confirm/i }))
-    fireEvent.click(within(container).getByRole('button', { name: /confirm/i }))
-
+    await uploadPhotoAndConfirm(container)
 
     await waitFor(() => {
+      expect(API.post).toHaveBeenCalledWith(
+        '/auth/activation-photo',
+        expect.any(FormData),
+        expect.any(Object)
+      )
       expect(within(container).getByText('Set Your Password')).toBeInTheDocument()
       // No email field in Step 4
       expect(within(container).queryByPlaceholderText(EMAIL_PLACEHOLDER)).not.toBeInTheDocument()
     })
   })
 
-  it('Step 4 shows inline error when passwords do not match without calling API', async () => {
+  it('requires a photo upload before continuing to password creation', async () => {
     API.post
       .mockResolvedValueOnce({ data: { message: 'OTP sent' } })
       .mockResolvedValueOnce({ data: verifyOtpResponse })
@@ -262,8 +278,53 @@ describe('Activate wizard step flow', () => {
     submitOtp(container)
 
     await waitFor(() => within(container).getByRole('button', { name: /confirm/i }))
-    fireEvent.click(within(container).getByRole('button', { name: /confirm/i }))
+    await act(async () => {
+      fireEvent.click(within(container).getByRole('button', { name: /confirm/i }))
+    })
 
+    await waitFor(() => {
+      expect(within(container).getByRole('alert').textContent).toMatch(/upload your photo/i)
+    })
+    expect(within(container).getByText('Confirm Your Identity')).toBeInTheDocument()
+    expect(within(container).queryByText('Set Your Password')).not.toBeInTheDocument()
+    expect(API.post.mock.calls.some(c => c[0] === '/auth/activation-photo')).toBe(false)
+  })
+
+  it('uploads the selected photo with student_id and otpToken', async () => {
+    API.post
+      .mockResolvedValueOnce({ data: { message: 'OTP sent' } })
+      .mockResolvedValueOnce({ data: verifyOtpResponse })
+      .mockResolvedValueOnce({ data: { photo: '/uploads/photos/student.jpg' } })
+
+    const container = renderActivate()
+    await submitStep1(container)
+    submitOtp(container)
+
+    await waitFor(() => within(container).getByRole('button', { name: /confirm/i }))
+    await uploadPhotoAndConfirm(container)
+
+    await waitFor(() => {
+      const uploadCall = API.post.mock.calls.find(c => c[0] === '/auth/activation-photo')
+      expect(uploadCall).toBeTruthy()
+      const formData = uploadCall[1]
+      expect(formData.get('student_id')).toBe(STUDENT_ID)
+      expect(formData.get('otpToken')).toBe('mock-token-123')
+      expect(formData.get('photo')).toBe(PHOTO_FILE)
+    })
+  })
+
+  it('Step 4 shows inline error when passwords do not match without calling API', async () => {
+    API.post
+      .mockResolvedValueOnce({ data: { message: 'OTP sent' } })
+      .mockResolvedValueOnce({ data: verifyOtpResponse })
+      .mockResolvedValueOnce({ data: { photo: '/uploads/photos/student.jpg' } })
+
+    const container = renderActivate()
+    await submitStep1(container)
+    submitOtp(container)
+
+    await waitFor(() => within(container).getByRole('button', { name: /confirm/i }))
+    await uploadPhotoAndConfirm(container)
 
     await waitFor(() => within(container).getByText('Set Your Password'))
 
@@ -286,6 +347,7 @@ describe('Activate wizard step flow', () => {
     API.post
       .mockResolvedValueOnce({ data: { message: 'OTP sent' } })
       .mockResolvedValueOnce({ data: verifyOtpResponse })
+      .mockResolvedValueOnce({ data: { photo: '/uploads/photos/student.jpg' } })
       .mockResolvedValueOnce({ data: { message: 'Password set' } })
       .mockResolvedValueOnce({ data: { user: { id: 'u1', role: 'STUDENT' }, token: 'jwt-123' } })
 
@@ -294,8 +356,7 @@ describe('Activate wizard step flow', () => {
     submitOtp(container)
 
     await waitFor(() => within(container).getByRole('button', { name: /confirm/i }))
-    fireEvent.click(within(container).getByRole('button', { name: /confirm/i }))
-
+    await uploadPhotoAndConfirm(container)
 
     await waitFor(() => within(container).getByText('Set Your Password'))
 

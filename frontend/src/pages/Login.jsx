@@ -89,6 +89,41 @@ const CheckIcon = ({ size = 16 }) => (
   </svg>
 )
 
+const LaptopIcon = ({ size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="4.4" y="5.4" width="15.2" height="10.4" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+    <path d="M2.6 18.6h18.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    <path d="M9.4 12.4 11.2 14l3.4-3.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+)
+
+const QrIcon = ({ size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="3.6" y="3.6" width="6.6" height="6.6" rx="1.2" stroke="currentColor" strokeWidth="1.6" />
+    <rect x="13.8" y="3.6" width="6.6" height="6.6" rx="1.2" stroke="currentColor" strokeWidth="1.6" />
+    <rect x="3.6" y="13.8" width="6.6" height="6.6" rx="1.2" stroke="currentColor" strokeWidth="1.6" />
+    <path
+      d="M14 14h2.4v2.4H14zM18 18h2.4v2.4H18zM14 20.4h2.4M20.4 14v2.4"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+    />
+  </svg>
+)
+
+const SupportIcon = ({ size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.6" />
+    <path
+      d="M9.6 9.4a2.5 2.5 0 0 1 4.9.7c0 1.6-2.5 2-2.5 3.4"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+    />
+    <circle cx="12" cy="16.6" r="1" fill="currentColor" />
+  </svg>
+)
+
 /* ── Page ─────────────────────────────────────────────────────────────────── */
 
 export default function Login() {
@@ -128,6 +163,19 @@ export default function Login() {
       n: '4',
       title: t('login.step4Title'),
       desc: t('login.step4Desc'),
+    },
+  ]
+
+  const highlights = [
+    {
+      icon: <LaptopIcon />,
+      title: t('login.feature1Title'),
+      desc: t('login.feature1Desc'),
+    },
+    {
+      icon: <QrIcon />,
+      title: t('login.feature2Title'),
+      desc: t('login.feature2Desc'),
     },
   ]
 
@@ -215,13 +263,27 @@ export default function Login() {
       <div className="login-body">
         {/* Brand / hero */}
         <section className="login-hero" aria-labelledby="hero-heading">
-          <div>
+          <div className="login-hero__intro">
             <span className="login-hero__eyebrow">{t('login.heroEyebrow')}</span>
             <h1 id="hero-heading" className="login-hero__title">
               {t('login.heroTitle')}
             </h1>
             <p className="login-hero__desc">{t('login.heroDesc')}</p>
           </div>
+
+          <ul className="login-highlights" aria-label={t('login.featureListLabel')}>
+            {highlights.map((item) => (
+              <li key={item.title} className="login-highlight">
+                <span className="login-highlight__icon" aria-hidden="true">
+                  {item.icon}
+                </span>
+                <span className="login-highlight__text">
+                  <span className="login-highlight__title">{item.title}</span>
+                  <span className="login-highlight__desc">{item.desc}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
 
           <figure className="login-hero__figure">
             <picture>
@@ -244,7 +306,7 @@ export default function Login() {
           </figure>
 
           {/* Student guide */}
-          <div>
+          <div className="login-guide">
             <h2 className="login-guide__title">{t('login.guideTitle')}</h2>
             <ol className="login-guide__grid">
               {steps.map((step) => (
@@ -382,11 +444,18 @@ export default function Login() {
                 )}
               </button>
 
-              <p className="login-sep">{t('login.noAccount')}</p>
+              <div className="login-sep">
+                <span>{t('login.noAccount')}</span>
+              </div>
               <Link to="/activate" className="login-btn login-btn--secondary">
                 {t('login.activate')}
               </Link>
             </form>
+
+            <div className="login-support">
+              <SupportIcon />
+              <span>{t('login.supportLine')}</span>
+            </div>
 
             <p className="login-footnote">{t('login.footnote')}</p>
           </div>

@@ -35,7 +35,7 @@ export default function ForgotPassword() {
     setError('')
     try {
       await API.post('/auth/reset-password', { email, code, newPassword })
-      navigate('/login', { state: { message: 'Password reset successfully. You can now log in.' } })
+      navigate('/login/signin', { state: { message: 'Password reset successfully. You can now log in.' } })
     } catch (err) {
       setError(err.response?.data?.message || 'Something went wrong')
     } finally {
@@ -53,18 +53,18 @@ export default function ForgotPassword() {
         {step === 'email' ? (
           <>
             <h1 style={styles.title}>Forgot Password</h1>
-            <p style={styles.subtitle}>Enter your personal email to receive a reset code</p>
+            <p style={styles.subtitle}>Enter your registered email or student ID to receive a reset code</p>
             {error && <div style={styles.error}>{error}</div>}
             <form onSubmit={handleSendCode}>
               <div style={styles.field}>
-                <label style={styles.label}>Personal Email</label>
+                <label style={styles.label}>Email or Student ID</label>
                 <input
                   className="auth-input"
                   style={styles.input}
-                  type="email"
+                  type="text"
                   value={email}
                   onChange={e => setEmail(e.target.value)}
-                  placeholder="your.personal@email.com"
+                  placeholder="your.email@aastustudent.edu.et or ETS023/15"
                   required
                 />
               </div>
@@ -76,7 +76,7 @@ export default function ForgotPassword() {
         ) : (
           <>
             <h1 style={styles.title}>Enter Reset Code</h1>
-            <p style={styles.subtitle}>Check your personal email for the 6-digit code</p>
+            <p style={styles.subtitle}>Check your registered email for the 6-digit code</p>
             {error && <div style={styles.error}>{error}</div>}
             <form onSubmit={handleReset}>
               <div style={styles.field}>
@@ -129,7 +129,7 @@ export default function ForgotPassword() {
         )}
 
         <p style={styles.link}>
-          <Link to="/login">← Back to Login</Link>
+          <Link to="/login/signin">← Back to Login</Link>
         </p>
       </div>
     </AuthPageLayout>

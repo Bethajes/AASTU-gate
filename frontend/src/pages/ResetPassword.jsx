@@ -21,7 +21,7 @@ export default function ResetPassword() {
     setError('')
     try {
       await API.post('/auth/reset-password', { email, code, newPassword })
-      navigate('/login', { state: { message: 'Password reset successfully. You can now log in.' } })
+      navigate('/login/signin', { state: { message: 'Password reset successfully. You can now log in.' } })
     } catch (err) {
       setError(err.response?.data?.message || 'Something went wrong')
     } finally {
@@ -42,8 +42,8 @@ export default function ResetPassword() {
 
         <form onSubmit={handleSubmit}>
           <div style={styles.field}>
-            <label style={styles.label}>University Email</label>
-            <input className="auth-input" style={styles.input} type="email" value={email}
+            <label style={styles.label}>Email or Student ID</label>
+            <input className="auth-input" style={styles.input} type="text" value={email}
               onChange={e => setEmail(e.target.value)} required />
           </div>
           <div style={styles.field}>
@@ -68,6 +68,8 @@ export default function ResetPassword() {
 
         <p style={styles.link}>
           <Link to="/forgot-password">← Resend code</Link>
+          {' · '}
+          <Link to="/login/signin">Back to login</Link>
         </p>
       </div>
     </AuthPageLayout>
