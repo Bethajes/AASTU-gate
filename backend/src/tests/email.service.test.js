@@ -26,14 +26,49 @@ async function loadEmailService() {
 }
 
 afterEach(() => {
+  delete process.env.BREVO_API_KEY
   delete process.env.RESEND_API_KEY
   delete process.env.EMAIL_FROM
   delete process.env.SMTP_USER
   delete process.env.SMTP_PASS
+  vi.unstubAllGlobals()
   vi.clearAllMocks()
 })
 
 describe('email delivery provider', () => {
+  it('sends through Brevo, ahead of Resend, when its key is set', async () => {
+    process.env.BREVO_API_KEY = 'brevo-key'
+    process.env.RESEND_API_KEY = 'test-api-key'
+    process.env.EMAIL_FROM = 'AASTU ICT Security <sender@example.com>'
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ messageId: '1' }) })
+    vi.stubGlobal('fetch', fetchMock)
+    const { sendOtpEmail } = await loadEmailService()
+
+    await sendOtpEmail('student@example.com', '123456')
+
+    const [url, options] = fetchMock.mock.calls[0]
+    expect(url).toBe('https://api.brevo.com/v3/smtp/email')
+    expect(options.headers['api-key']).toBe('brevo-key')
+    expect(JSON.parse(options.body)).toMatchObject({
+      sender: { name: 'AASTU ICT Security', email: 'sender@example.com' },
+      to: [{ email: 'student@example.com' }],
+      textContent: expect.stringContaining('123456'),
+    })
+    expect(mocks.resendSend).not.toHaveBeenCalled()
+  })
+
+  it('reports why Brevo refused an email', async () => {
+    process.env.BREVO_API_KEY = 'brevo-key'
+    process.env.EMAIL_FROM = 'sender@example.com'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false, status: 400, json: async () => ({ message: 'Sender is not valid' }),
+    }))
+    const { sendOtpEmail } = await loadEmailService()
+
+    await expect(sendOtpEmail('student@example.com', '123456'))
+      .rejects.toThrow('Brevo rejected the email (400): Sender is not valid')
+  })
+
   it('sends through Resend when configured', async () => {
     process.env.RESEND_API_KEY = 'test-api-key'
     process.env.EMAIL_FROM = 'AASTU <noreply@example.com>'

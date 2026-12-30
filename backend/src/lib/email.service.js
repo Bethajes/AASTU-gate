@@ -4,17 +4,19 @@ import nodemailer from 'nodemailer'
  * Email delivery for the AASTU Laptop Gate Pass system.
  *
  * Provider priority (first configured wins):
- *   1. Resend   (RESEND_API_KEY)      — HTTPS API, works on Render free tier
- *   2. SendGrid (SENDGRID_API_KEY)    — HTTPS API, works on Render free tier
- *   3. SMTP     (SMTP_USER/SMTP_PASS) — local development only
+ *   1. Brevo    (BREVO_API_KEY)       — HTTPS API, needs a verified sender only
+ *   2. Resend   (RESEND_API_KEY)      — HTTPS API, needs a verified domain
+ *   3. SendGrid (SENDGRID_API_KEY)    — HTTPS API, works on Render free tier
+ *   4. SMTP     (SMTP_USER/SMTP_PASS) — local development only
  *
  * Render free web services block outbound traffic to SMTP ports 25, 465 and
- * 587, so an HTTPS provider (Resend/SendGrid) is required in production.
+ * 587, so an HTTPS provider is required in production.
  */
 
 let smtpTransporterCache = null
 
-function getProvider() {
+export function getProvider() {
+  if (process.env.BREVO_API_KEY) return 'brevo'
   if (process.env.RESEND_API_KEY) return 'resend'
   if (process.env.SENDGRID_API_KEY) return 'sendgrid'
   if (process.env.SMTP_USER && process.env.SMTP_PASS) return 'smtp'
@@ -71,6 +73,44 @@ async function getSmtpTransporter() {
   return smtpTransporterCache
 }
 
+/** Splits "Name <address>" into the form Brevo expects. */
+function parseSender(from) {
+  const match = from.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/)
+  if (!match) return { email: from.trim() }
+  return { ...(match[1] ? { name: match[1] } : {}), email: match[2].trim() }
+}
+
+async function sendViaBrevo(message) {
+  if (!process.env.EMAIL_FROM) {
+    throw Object.assign(new Error('Set EMAIL_FROM to a sender verified in Brevo.'), {
+      code: 'EMAIL_NOT_CONFIGURED',
+    })
+  }
+
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': process.env.BREVO_API_KEY,
+      'content-type': 'application/json',
+      accept: 'application/json',
+    },
+    body: JSON.stringify({
+      sender: parseSender(process.env.EMAIL_FROM),
+      to: [{ email: message.to }],
+      subject: message.subject,
+      textContent: message.text,
+      htmlContent: message.html,
+    }),
+    signal: AbortSignal.timeout(10000),
+  })
+
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(`Brevo rejected the email (${response.status}): ${data.message || 'unknown error'}`)
+  }
+  return data
+}
+
 async function sendViaResend(message) {
   const { Resend } = await import('resend')
   const resend = new Resend(process.env.RESEND_API_KEY)
@@ -118,7 +158,7 @@ export async function sendEmail(message) {
   if (!provider) {
     throw Object.assign(
       new Error(
-        'No email provider configured. Set RESEND_API_KEY (recommended) or SENDGRID_API_KEY, ' +
+        'No email provider configured. Set BREVO_API_KEY, RESEND_API_KEY or SENDGRID_API_KEY, ' +
           'or SMTP_USER/SMTP_PASS for local development.'
       ),
       { code: 'EMAIL_NOT_CONFIGURED' }
@@ -130,13 +170,14 @@ export async function sendEmail(message) {
   if (provider === 'smtp' && process.env.RENDER) {
     throw Object.assign(
       new Error(
-        'SMTP is blocked on Render free web services. Set RESEND_API_KEY (or SENDGRID_API_KEY) ' +
+        'SMTP is blocked on Render free web services. Set BREVO_API_KEY, RESEND_API_KEY or SENDGRID_API_KEY ' +
           'and EMAIL_FROM instead of SMTP credentials.'
       ),
       { code: 'SMTP_BLOCKED' }
     )
   }
 
+  if (provider === 'brevo') return sendViaBrevo(message)
   if (provider === 'resend') return sendViaResend(message)
   if (provider === 'sendgrid') return sendViaSendGrid(message)
   return sendViaSmtp(message)

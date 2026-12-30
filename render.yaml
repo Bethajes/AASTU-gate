@@ -33,9 +33,9 @@ services:
         sync: false
       - key: GUARD_PASSWORD
         sync: false
-      # Email delivery (https://resend.com/api-keys). EMAIL_FROM must use a
-      # domain verified in Resend, or students will not receive their codes.
-      - key: RESEND_API_KEY
+      # Email delivery through Brevo (https://www.brevo.com). EMAIL_FROM must be a
+      # sender verified there. See backend/EMAIL_SETUP.md for other providers.
+      - key: BREVO_API_KEY
         sync: false
       - key: EMAIL_FROM
         sync: false

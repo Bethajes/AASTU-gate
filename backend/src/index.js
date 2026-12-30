@@ -20,15 +20,18 @@ dotenv.config()
 // blocks outbound SMTP ports (25/465/587). Warn early instead of failing on
 // the first verification email.
 const hasHttpsEmailProvider = Boolean(
-  process.env.RESEND_API_KEY || process.env.SENDGRID_API_KEY
+  process.env.BREVO_API_KEY || process.env.RESEND_API_KEY || process.env.SENDGRID_API_KEY
 )
 const hasSmtpCredentials = Boolean(process.env.SMTP_USER && process.env.SMTP_PASS)
 
 if (!hasHttpsEmailProvider && (!hasSmtpCredentials || process.env.RENDER)) {
   console.warn(
-    '[email] No HTTPS email provider configured. Set RESEND_API_KEY (recommended) or ' +
+    '[email] No HTTPS email provider configured. Set BREVO_API_KEY, RESEND_API_KEY or ' +
       'SENDGRID_API_KEY. SMTP is only suitable for local development.'
   )
+}
+if (process.env.BREVO_API_KEY && !process.env.EMAIL_FROM) {
+  console.warn('[email] BREVO_API_KEY is set but EMAIL_FROM is not. Set it to your verified Brevo sender.')
 }
 if (process.env.SENDGRID_API_KEY && !process.env.EMAIL_FROM) {
   console.warn(
