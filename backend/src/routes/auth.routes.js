@@ -5,9 +5,12 @@ import { protect, allowRoles } from '../middleware/auth.middleware.js'
 
 const router = Router()
 
+// Students on the campus Wi-Fi can share one address, so the server can raise this.
+const limitPerIp = Number(process.env.ACTIVATION_LIMIT_PER_IP) || 0
+
 const activateRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 10,
+  max: limitPerIp || 10,
   standardHeaders: true,
   legacyHeaders: false,
   message: { message: 'Too many attempts, please try again later' },
@@ -15,7 +18,7 @@ const activateRateLimiter = rateLimit({
 
 const sendOtpRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5,
+  max: limitPerIp || 5,
   standardHeaders: true,
   legacyHeaders: false,
   message: { message: 'Too many attempts, please try again later' },

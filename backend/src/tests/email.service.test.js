@@ -29,6 +29,8 @@ afterEach(() => {
   delete process.env.BREVO_API_KEY
   delete process.env.RESEND_API_KEY
   delete process.env.EMAIL_FROM
+  delete process.env.RENDER
+  delete process.env.SMTP_HOST
   delete process.env.SMTP_USER
   delete process.env.SMTP_PASS
   vi.unstubAllGlobals()
@@ -100,6 +102,31 @@ describe('email delivery provider', () => {
       subject: 'Your AASTU password reset code',
     }))
     expect(mocks.resendSend).not.toHaveBeenCalled()
+  })
+
+  it('prefers SMTP on our own server and an HTTPS provider on Render', async () => {
+    process.env.SMTP_USER = 'smtp@example.com'
+    process.env.SMTP_PASS = 'smtp-password'
+    process.env.RESEND_API_KEY = 'test-api-key'
+    const { getProvider } = await loadEmailService()
+
+    expect(getProvider()).toBe('smtp')
+    process.env.RENDER = 'true'
+    expect(getProvider()).toBe('resend')
+  })
+
+  it('uses a campus mail server that needs no login', async () => {
+    process.env.SMTP_HOST = 'mail.example.com'
+    process.env.EMAIL_FROM = 'AASTU <gate@example.com>'
+    mocks.verify.mockResolvedValue(true)
+    const { sendOtpEmail } = await loadEmailService()
+
+    await sendOtpEmail('student@example.com', '123456')
+
+    const config = mocks.createTransport.mock.calls[0][0]
+    expect(config).toMatchObject({ host: 'mail.example.com' })
+    expect(config).not.toHaveProperty('auth')
+    expect(mocks.sendMail).toHaveBeenCalledWith(expect.objectContaining({ from: 'AASTU <gate@example.com>' }))
   })
 
   it('reports provider delivery errors instead of silently switching providers', async () => {

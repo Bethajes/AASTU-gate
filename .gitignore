@@ -1,0 +1,5 @@
+
+# Campus server: secrets, certificates and backups stay on the server.
+/.env
+/certs
+/backups

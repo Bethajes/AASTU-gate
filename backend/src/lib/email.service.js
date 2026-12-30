@@ -4,22 +4,30 @@ import nodemailer from 'nodemailer'
  * Email delivery for the AASTU Laptop Gate Pass system.
  *
  * Provider priority (first configured wins):
- *   1. Brevo    (BREVO_API_KEY)       — HTTPS API, needs a verified sender only
- *   2. Resend   (RESEND_API_KEY)      — HTTPS API, needs a verified domain
- *   3. SendGrid (SENDGRID_API_KEY)    — HTTPS API, works on Render free tier
- *   4. SMTP     (SMTP_USER/SMTP_PASS) — local development only
+ *   1. SMTP through Nodemailer (SMTP_HOST/SMTP_USER/SMTP_PASS) — used on our own server
+ *   2. Brevo    (BREVO_API_KEY)
+ *   3. Resend   (RESEND_API_KEY)
+ *   4. SendGrid (SENDGRID_API_KEY)
  *
  * Render free web services block outbound traffic to SMTP ports 25, 465 and
- * 587, so an HTTPS provider is required in production.
+ * 587, so SMTP is skipped there when an HTTPS provider is configured.
  */
 
 let smtpTransporterCache = null
 
+/** A login, or a host alone for a campus mail server that needs no login. */
+function hasSmtp() {
+  const { SMTP_HOST, SMTP_USER, SMTP_PASS } = process.env
+  return Boolean(SMTP_USER ? SMTP_PASS : SMTP_HOST && !SMTP_PASS && process.env.EMAIL_FROM)
+}
+
 export function getProvider() {
+  const smtpReady = hasSmtp()
+  if (smtpReady && !process.env.RENDER) return 'smtp'
   if (process.env.BREVO_API_KEY) return 'brevo'
   if (process.env.RESEND_API_KEY) return 'resend'
   if (process.env.SENDGRID_API_KEY) return 'sendgrid'
-  if (process.env.SMTP_USER && process.env.SMTP_PASS) return 'smtp'
+  if (smtpReady) return 'smtp'
   return null
 }
 
@@ -46,21 +54,18 @@ function getSmtpConfig() {
   const user = process.env.SMTP_USER
   const pass = process.env.SMTP_PASS
 
-  if (!user || !pass) {
-    throw new Error('SMTP_USER and SMTP_PASS must be configured for SMTP email delivery')
-  }
-
   const secure = process.env.SMTP_SECURE === 'true' || port === 465
 
   return {
     host,
     port,
     secure,
-    auth: { user, pass },
+    pool: true,
+    ...(user ? { auth: { user, pass } } : {}),
     connectionTimeout: 10000, // 10 seconds
     greetingTimeout: 10000,
     socketTimeout: 10000,
-    ...(secure ? {} : { requireTLS: true }),
+    ...(user && !secure ? { requireTLS: true } : {}),
   }
 }
 
@@ -158,8 +163,7 @@ export async function sendEmail(message) {
   if (!provider) {
     throw Object.assign(
       new Error(
-        'No email provider configured. Set BREVO_API_KEY, RESEND_API_KEY or SENDGRID_API_KEY, ' +
-          'or SMTP_USER/SMTP_PASS for local development.'
+        'No email provider configured. Set SMTP_HOST, SMTP_USER and SMTP_PASS (see DEPLOYMENT.md).'
       ),
       { code: 'EMAIL_NOT_CONFIGURED' }
     )

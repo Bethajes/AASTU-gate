@@ -1,0 +1,80 @@
+# Runs the whole gate system on one server: website, API and database.
+# Setup guide: DEPLOYMENT.md
+name: aastu-gate
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "5"
+
+services:
+  db:
+    <<: *common
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: aastu_gate
+      POSTGRES_USER: aastu
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Run ./setup.sh first}
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aastu -d aastu_gate"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    <<: *common
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      DATABASE_URL: postgresql://aastu:${DB_PASSWORD}@db:5432/aastu_gate?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?Run ./setup.sh first}
+      FRONTEND_URL: https://${SITE_DOMAIN}
+      TRUST_PROXY: 1
+      ACTIVATION_LIMIT_PER_IP: ${ACTIVATION_LIMIT_PER_IP:-100}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      GUARD_PASSWORD: ${GUARD_PASSWORD}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASS: ${SMTP_PASS}
+      EMAIL_FROM: ${EMAIL_FROM}
+    volumes:
+      - uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 40s
+      retries: 6
+
+  web:
+    <<: *common
+    build:
+      context: .
+      dockerfile: deploy/web.Dockerfile
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?Set SITE_DOMAIN in .env}
+      SITE_TLS: ${SITE_TLS}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./certs:/certs:ro
+      - caddy:/data
+
+volumes:
+  database:
+  uploads:
+  caddy:

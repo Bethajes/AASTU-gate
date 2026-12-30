@@ -4,6 +4,7 @@ import dotenv from 'dotenv'
 import http from 'http'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { getProvider } from './lib/email.service.js'
 import { initWebSocket } from './lib/websocket.js'
 import authRoutes from './routes/auth.routes.js'
 import laptopRoutes from './routes/laptop.routes.js'
@@ -16,19 +17,16 @@ const __dirname = path.dirname(__filename)
 
 dotenv.config()
 
-// Email delivery runs over HTTPS in production because Render's free tier
-// blocks outbound SMTP ports (25/465/587). Warn early instead of failing on
-// the first verification email.
-const hasHttpsEmailProvider = Boolean(
-  process.env.BREVO_API_KEY || process.env.RESEND_API_KEY || process.env.SENDGRID_API_KEY
-)
-const hasSmtpCredentials = Boolean(process.env.SMTP_USER && process.env.SMTP_PASS)
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  console.error('JWT_SECRET is not set. Without it anyone could forge a sign-in, so the server will not start.')
+  process.exit(1)
+}
 
-if (!hasHttpsEmailProvider && (!hasSmtpCredentials || process.env.RENDER)) {
-  console.warn(
-    '[email] No HTTPS email provider configured. Set BREVO_API_KEY, RESEND_API_KEY or ' +
-      'SENDGRID_API_KEY. SMTP is only suitable for local development.'
-  )
+const emailProvider = getProvider()
+if (!emailProvider) {
+  console.warn('[email] Email is not configured, so students cannot get their codes. Set the SMTP_ values.')
+} else {
+  console.log(`[email] Sending through ${emailProvider}`)
 }
 if (process.env.BREVO_API_KEY && !process.env.EMAIL_FROM) {
   console.warn('[email] BREVO_API_KEY is set but EMAIL_FROM is not. Set it to your verified Brevo sender.')
@@ -47,6 +45,11 @@ if (process.env.RESEND_API_KEY && !process.env.EMAIL_FROM) {
 }
 
 const app = express()
+
+// Number of proxies in front of the API. Rate limits then count each visitor
+// instead of treating everyone behind the proxy as one address.
+const trustedProxies = Number(process.env.TRUST_PROXY || (process.env.RENDER ? 1 : 0))
+if (trustedProxies > 0) app.set('trust proxy', trustedProxies)
 
 const defaultOrigins = ['https://aastu-gate.vercel.app']
 const envOrigins = (process.env.FRONTEND_URL || '')

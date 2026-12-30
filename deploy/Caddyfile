@@ -1,0 +1,24 @@
+{
+	# Lets phones open the site by IP address as well as by name.
+	default_sni {$SITE_DOMAIN}
+}
+
+https://{$SITE_DOMAIN} {
+	{$SITE_TLS}
+	encode zstd gzip
+
+	@backend path /api/* /uploads/* /socket.io/*
+	handle @backend {
+		reverse_proxy backend:5000
+	}
+
+	handle {
+		root * /srv
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		@pages not path /assets/*
+		header @pages Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

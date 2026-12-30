@@ -5,18 +5,15 @@ The API sends two kinds of email:
 - **Activation OTP** — `POST /api/auth/send-otp` (student account activation)
 - **Password reset code** — `POST /api/auth/forgot-password`
 
-## Why production email fails on Render
+## On our own server
 
-Render **free** web services block outbound traffic to SMTP ports `25`, `465`,
-and `587`. Gmail SMTP therefore times out, and the API returns
-`Failed to send verification email`.
+Email goes through Nodemailer (SMTP). See "Email" in [DEPLOYMENT.md](../DEPLOYMENT.md).
 
-Use an HTTPS email API instead. The backend supports, in priority order:
+## On cloud hosts that block SMTP
 
-1. **Brevo** (`BREVO_API_KEY`) — no domain needed
-2. **Resend** (`RESEND_API_KEY`) — needs a verified domain
-3. **SendGrid** (`SENDGRID_API_KEY`)
-4. **SMTP** (`SMTP_USER` / `SMTP_PASS`) — local development only
+Render's **free** web services block SMTP ports `25`, `465` and `587`. When the
+backend runs on Render it uses one of these HTTPS services instead, if its key
+is set: **Brevo**, **Resend** or **SendGrid**, in that order.
 
 ## Option A — Brevo (no domain needed)
 
@@ -63,9 +60,7 @@ Use an HTTPS email API instead. The backend supports, in priority order:
 
 ## Local development
 
-Local SMTP still works. Keep `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, and
-`SMTP_PASS` in `backend/.env` (use a Gmail App Password). If an HTTPS provider
-key is present, it takes priority over SMTP.
+Set `SMTP_USER` and `SMTP_PASS` (a Gmail App Password) in `backend/.env`.
 
 ## Verify
 
